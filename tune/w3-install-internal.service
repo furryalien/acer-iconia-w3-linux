@@ -1,0 +1,20 @@
+[Unit]
+Description=W3-810: install Linux on the internal storage (boot entry "INSTALL ...")
+ConditionKernelCommandLine=w3install
+After=local-fs.target systemd-user-sessions.service
+RequiresMountsFor=/boot/efi
+Conflicts=getty@tty1.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/w3-install-internal
+StandardInput=tty
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TimeoutStartSec=infinity
+
+[Install]
+WantedBy=multi-user.target

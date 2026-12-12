@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=W3-810 desktop tuning
+Exec=/usr/local/bin/w3-session-tune
+OnlyShowIn=XFCE;
+NoDisplay=true

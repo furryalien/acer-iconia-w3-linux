@@ -93,6 +93,6 @@ If a chip only reported Broadcom's default `43:30:B1:00:00:00`, the kernel would
 
 ## Limits
 
-- No Bluetooth audio yet: the stick has no sound server (PulseAudio/PipeWire), and the tablet's sound card has no driver ([known-issues.md](known-issues.md)).
+- Bluetooth audio: `update-w3-sound-perf.sh` adds PipeWire with Bluetooth audio; not yet tested with a headset ([sound-and-performance.md](sound-and-performance.md)).
 - The host-wake interrupt is not used (`w3_no_irq=1`), so the controller is never put to sleep. That costs some battery, but avoids depending on the Cloverview GPIO driver's edge interrupts for wake-up. It has not been tested with the IRQ enabled.
 - The UART runs without DMA. At 4 Mbit/s with a 64-byte FIFO this is fine for input devices and file transfer, but has not been load-tested.

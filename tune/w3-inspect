@@ -1,0 +1,72 @@
+#!/bin/sh
+# W3-810 inspection report, read-only: internal storage (partition 5 and the internal EFI partition),
+# CPU frequency/idle/temperature, memory, disk speeds, boot time and sound.
+# Report: /boot/efi/w3inspect.txt. Not run at every boot: systemctl start w3-inspect (or enable it).
+REP=/boot/efi/w3inspect.txt
+exec >"$REP" 2>&1
+sec() { echo; echo "== $*"; }
+echo "== $(date) w3-inspect on $(uname -r)"; echo "cmdline: $(cat /proc/cmdline)"
+sleep 60   # let the desktop settle before measuring
+M=/run/w3ins; mkdir -p $M
+
+sec "internal storage"
+lsblk -b -o NAME,SIZE,FSTYPE,LABEL,PARTLABEL,PARTTYPE,PARTUUID /dev/mmcblk0
+for p in 1 4 5 6; do
+	d=/dev/mmcblk0p$p
+	mount -t ntfs3 -o ro $d $M 2>/dev/null || { echo "-- p$p: not mountable as NTFS"; continue; }
+	echo "-- p$p ($(lsblk -no LABEL $d)): $(df -h --output=size,used,avail $M | tail -1)"
+	if [ $p = 5 ]; then
+		echo "   top level:"; ls -la $M | sed 's/^/     /' | head -40
+		echo "   files: $(find $M -xdev -type f 2>/dev/null | wc -l), folders: $(find $M -xdev -type d 2>/dev/null | wc -l)"
+		echo "   largest folders:"; du -xsh $M/* $M/.[!.]* 2>/dev/null | sort -rh | head -15 | sed 's/^/     /'
+		echo "   newest files:"; find $M -xdev -type f -printf '%TY-%Tm-%Td %s %P\n' 2>/dev/null | sort -r | head -10 | sed 's/^/     /'
+	fi
+	umount $M
+done
+sec "internal EFI partition (p2)"
+if mount -t vfat -o ro /dev/mmcblk0p2 $M 2>/dev/null; then
+	df -h --output=size,used,avail $M | tail -1
+	find $M -type f -printf '%s %P\n' | sort -k2 | head -60
+	umount $M
+fi
+
+sec "CPU"
+grep -m1 'model name' /proc/cpuinfo; nproc
+for f in scaling_driver scaling_governor scaling_available_governors cpuinfo_min_freq cpuinfo_max_freq scaling_available_frequencies scaling_cur_freq; do
+	echo "$f: $(cat /sys/devices/system/cpu/cpu0/cpufreq/$f 2>/dev/null || echo -)"
+done
+echo "cpuidle driver: $(cat /sys/devices/system/cpu/cpuidle/current_driver 2>/dev/null)"
+for s in /sys/devices/system/cpu/cpu0/cpuidle/state*; do
+	[ -d "$s" ] && echo "  $(basename $s): $(cat $s/name) latency $(cat $s/latency)us usage $(cat $s/usage) time $(cat $s/time)us disabled $(cat $s/disable)"
+done
+for z in /sys/class/thermal/thermal_zone*; do
+	[ -d "$z" ] && echo "thermal $(basename $z) $(cat $z/type): $(cat $z/temp 2>/dev/null) mC"
+done
+echo "load: $(cat /proc/loadavg)"
+echo "-- CPU speed: 3 s of busy work, then current frequencies"
+( i=0; end=$(( $(date +%s) + 3 )); while [ $(date +%s) -lt $end ]; do i=$((i+1)); done; echo "loop count in 3 s: $i" )
+cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_cur_freq 2>/dev/null | tr '\n' ' '; echo
+dmesg | grep -iE 'cpufreq|pstate|intel_idle|cpuidle|thermal|throttl|acpi-cpufreq' | tail -20
+
+sec "memory"
+free -m; swapon --show; cat /sys/block/zram0/mm_stat 2>/dev/null
+
+sec "disk speed (read-only on the internal storage)"
+echo "USB stick read:  $(dd if=$(findmnt -no SOURCE /) of=/dev/null bs=1M count=128 iflag=direct 2>&1 | tail -1)"
+echo "internal read:   $(dd if=/dev/mmcblk0 of=/dev/null bs=1M count=128 iflag=direct 2>&1 | tail -1)"
+echo "USB stick write: $(dd if=/dev/zero of=/var/tmp/w3ddtest bs=1M count=64 oflag=direct 2>&1 | tail -1)"; rm -f /var/tmp/w3ddtest
+cat /sys/block/mmcblk0/device/name 2>/dev/null; dmesg | grep -E 'mmc0|mmcblk0' | head -5
+
+sec "boot time"
+systemd-analyze 2>&1; systemd-analyze blame 2>&1 | head -20
+
+sec "sound"
+cat /proc/asound/cards 2>&1
+U=$(id -un 1000 2>/dev/null)
+if [ -n "$U" ]; then
+	runuser -u "$U" -- env XDG_RUNTIME_DIR=/run/user/1000 pactl info 2>&1 | grep -E 'Server Name|Default Sink|Default Source'
+	runuser -u "$U" -- env XDG_RUNTIME_DIR=/run/user/1000 pactl list short sinks 2>&1
+fi
+sec "services that failed"
+systemctl --failed --no-legend 2>&1
+sync

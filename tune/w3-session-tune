@@ -1,0 +1,4 @@
+#!/bin/sh
+# Per-user desktop settings for the W3-810's software-rendered display, applied at login.
+# Turns off the window compositor (shadows, transparency): with no GPU it costs CPU on every redraw.
+xfconf-query -c xfwm4 -p /general/use_compositing -n -t bool -s false 2>/dev/null

@@ -1,0 +1,64 @@
+Excerpts of the w3-inspect report on the W3-810, 2026-12-12 (kernel 6.12.117-elitepad, root on the USB stick).
+Boot 1 used idle=poll; boot 2 used processor.max_cstate=1 intel_idle.max_cstate=1.
+
+## internal storage
+== internal storage
+NAME               SIZE FSTYPE LABEL             PARTLABEL                    PARTTYPE                             PARTUUID
+mmcblk0     62495129600                                                                                            
+├─mmcblk0p1   419430400 ntfs   Recovery          Basic data partition         de94bba4-06d1-4d40-a16a-bfd50179d6ac cc904bf5-0dc0-461c-adc2-b6f9e0643f8c
+├─mmcblk0p2   104857600 vfat   ESP               EFI system partition         c12a7328-f81f-11d2-ba4b-00a0c93ec93b 54009b8b-5152-4292-8a80-d4fd6de6551b
+├─mmcblk0p3   134217728                          Microsoft reserved partition e3c9e316-0b5c-4db8-817d-f92df00215ae 09424b8d-5c3d-414c-a644-f898518696f8
+├─mmcblk0p4 52661583872 ntfs   Acer              Basic data partition         ebd0a0a2-b9e5-4433-87c0-68b6b72699c7 16cba3fe-dc10-48c1-876a-72e7a73085dc
+├─mmcblk0p5   367001600 ntfs                                                  de94bba4-06d1-4d40-a16a-bfd50179d6ac 2b6af2fd-1710-4908-b2f0-d6e84ccce121
+└─mmcblk0p6  8805941248 ntfs   Push Button Reset Basic data partition         de94bba4-06d1-4d40-a16a-bfd50179d6ac 2962e21e-1e63-4faa-b9bb-40014a8ef062
+-- p1 (Recovery):  400M  205M  196M
+-- p4 (Acer):   50G   21G   29G
+-- p5 ():  350M  290M   61M
+   top level:
+-- p6 (Push Button Reset):  8.3G  5.8G  2.5G
+   (p5 holds Recovery/WindowsRE/Winre.wim, 290 MB: the Windows Recovery Environment)
+
+## CPU, boot 1 (idle=poll)
+== CPU
+model name	: Intel(R) Atom(TM) CPU Z2760  @ 1.80GHz
+4
+scaling_driver: acpi-cpufreq
+scaling_governor: userspace
+scaling_available_governors: ondemand userspace performance schedutil 
+cpuinfo_min_freq: 600000
+cpuinfo_max_freq: 1800000
+scaling_available_frequencies: 1800000 1700000 1600000 1500000 1400000 1300000 1200000 1100000 1000000 900000 800000 700000 600000 
+scaling_cur_freq: 1797110
+cpuidle driver: acpi_idle
+thermal thermal_zone0 acpitz: -273200 mC
+load: 1.84 0.61 0.22 1/361 1190
+-- CPU speed: 3 s of busy work, then current frequencies
+loop count in 3 s: 937
+1797120 1797101 1797110 1797120 
+
+## CPU, boot 2 (C1)
+cpuidle driver: acpi_idle
+  state0: POLL latency 0us usage 27 time 1566us disabled 0
+  state1: C1 latency 1us usage 40903 time 29825325us disabled 0
+load: 3.36 1.00 0.35 1/427 1328
+loop count in 3 s: 1059
+
+[    1.179000] ACPI: thermal: Thermal Zone [THR0] (-273 C)
+[    1.195239] intel_pstate: CPU model not supported
+
+## disk speed (boot 1)
+== disk speed (read-only on the internal storage)
+USB stick read:  134217728 bytes (134 MB, 128 MiB) copied, 5.56281 s, 24.1 MB/s
+internal read:   134217728 bytes (134 MB, 128 MiB) copied, 5.66453 s, 23.7 MB/s
+USB stick write: 67108864 bytes (67 MB, 64 MiB) copied, 29.5029 s, 2.3 MB/s
+MCG8GA
+
+## boot time (boot 1)
+== boot time
+Startup finished in 3.271s (firmware) + 6.881s (loader) + 3.504s (kernel) + 8.231s (userspace) = 21.889s 
+graphical.target reached after 8.166s in userspace.
+5.585s blueman-mechanism.service
+2.444s dev-sda2.device
+1.174s NetworkManager.service
+1.045s dbus.service
+ 914ms systemd-logind.service

@@ -17,12 +17,15 @@ The ElitePad uses an Atheros chip instead.
 | Touchscreen | ✅ | ElitePad patches 0004-0005 (GPIO `INT33B2`, I2C `INT33B1`) |
 | Internal eMMC (64 GB) | ✅ visible | read-only use so far (Windows partitions are read for the Wi-Fi settings file) |
 | **Wi-Fi (Broadcom BCM4330, SDIO 02d0:4330)** | ✅ scans and connects (WPA2) | **this repo's patch 0102**; Debian firmware 5.90.195.114 + the tablet's own Wi-Fi settings file copied from the Windows driver ([details](docs/wifi-bcm4330.md)). Wi-Fi Direct (p2p) is not available |
-| **Bluetooth (BCM4330, ACPI `BCM2E12` on UART `INT33BC`)** | ✅ pairs and works (tested with a mouse) | **this repo's patches 0200** (new Cloverview UART driver) **and 0201** (hci_bcm GPIO options); patch file taken from the Windows driver as its INF names it ([details](docs/bluetooth-bcm4330.md)). No Bluetooth audio yet |
-| Desktop | ✅ | Xfce on X11 (software rendering), Onboard on-screen keyboard |
+| **Bluetooth (BCM4330, ACPI `BCM2E12` on UART `INT33BC`)** | ✅ pairs and works (tested with a mouse) | **this repo's patches 0200** (new Cloverview UART driver) **and 0201** (hci_bcm GPIO options); patch file taken from the Windows driver as its INF names it ([details](docs/bluetooth-bcm4330.md)). Bluetooth audio is set up (PipeWire) but not yet tested |
+| Desktop | ✅ | Xfce on X11 (software rendering, compositor off), Onboard on-screen keyboard |
+| Sound | ⚠️ Bluetooth and USB audio only | PipeWire with Bluetooth audio, USB sound adapters; the built-in speakers need the Clover Trail audio DSP, which has no Linux driver ([details](docs/sound-and-performance.md)) |
+| Speed tuning | ✅ | light CPU idle (C1) instead of `idle=poll`, about 13% faster on busy work; zram swap; fewer writes to the stick; less background work |
+| Install on internal storage | 🧪 prepared, not yet run | shrinks Windows to 30 GiB and installs into the freed space, from a dedicated boot entry ([details](docs/sound-and-performance.md#installing-on-the-internal-storage)) |
 | Battery level | ❌ | battery is read over I2C in a way Linux does not support (`AE_BAD_PARAMETER for GenericSerialBus`); xfce4-power-manager removed because it crashed on it |
 | Suspend | ❌ | the chip cannot resume; sleep is masked |
 | GPU (PowerVR SGX545) | ❌ not attempted | the ElitePad project has a working open stack; see [known issues](docs/known-issues.md) |
-| Sound, cameras | ❌ not attempted | |
+| Cameras | ❌ | two OV2722 sensors behind the ISP2300 image processor: no driver and no firmware for it |
 
 ## Quick start
 
@@ -48,7 +51,13 @@ You need a Linux PC with internet (tested on Ubuntu 24.04 x86-64), an 8 GB+ USB 
    ```
    bash scripts/update-w3-bluetooth.sh /dev/sdX
    ```
-6. **On the tablet**: F2 at the Acer logo → *Security*: set a supervisor password → *Boot*: Secure Boot **disabled**. Then boot the stick with F12.
+6. **Optional, sound and speed**: PipeWire with Bluetooth audio, USB sound, zram, light CPU idle and other tuning:
+   ```
+   bash scripts/update-w3-sound-perf.sh /dev/sdX
+   bash scripts/update-w3-internal.sh /dev/sdX
+   ```
+   The second script also adds the **"INSTALL Linux to internal storage"** boot entry, which shrinks Windows (read [the details](docs/sound-and-performance.md#installing-on-the-internal-storage) first).
+7. **On the tablet**: F2 at the Acer logo → *Security*: set a supervisor password → *Boot*: Secure Boot **disabled**. Then boot the stick with F12.
    - On the **first** normal boot, the helper copies the Wi-Fi settings file from Windows and reboots once.
    - Optionally boot **"W3 Linux, Wi-Fi DIAGNOSTIC"** once. It tries the fix, saves a full report plus ACPI tables to the stick, and stores the working driver options.
    - Bluetooth comes up about a minute after boot (blue icon in the panel). Its report is `w3bt.txt` on the stick.
@@ -59,13 +68,15 @@ The scripts are re-runnable. Each one checks its own work: checksums, patch mark
 ## Repository layout
 
 ```
-scripts/   get-bootia32.sh, make-w3-linux-usb.sh, update-w3-wifi.sh, update-w3-wifi-debug.sh, update-w3-bluetooth.sh
+scripts/   get-bootia32.sh, make-w3-linux-usb.sh, update-w3-wifi.sh, update-w3-wifi-debug.sh, update-w3-bluetooth.sh,
+           update-w3-sound-perf.sh, update-w3-internal.sh
 patches/   0100, 0101 (Wi-Fi diagnostics), 0102 (the Wi-Fi fix) for brcmfmac;
            0200 (Cloverview UART driver, drivers/tty/serial/8250), 0201 (hci_bcm options, drivers/bluetooth)
 wifi/      w3-wifi-nvram helper + systemd unit (settings file from Windows, reports, diagnostic runs)
 bluetooth/ w3-bt-setup helper + systemd unit + modprobe config (patch file from Windows, bring-up, report)
+tune/      tuning files (zram, sysctl, journal, session), the w3-inspect report and the internal-storage installer
 boot/      grub.cfg.example (the menu on a working stick)
-docs/      wifi-bcm4330.md, bluetooth-bcm4330.md, hardware.md, boot-history.md, bootloader.md, known-issues.md, evidence/
+docs/      wifi-bcm4330.md, bluetooth-bcm4330.md, sound-and-performance.md, hardware.md, boot-history.md, bootloader.md, known-issues.md, evidence/
 ```
 
 ## The Wi-Fi fix in one paragraph

@@ -1,0 +1,12 @@
+[Unit]
+Description=W3-810 inspection report (storage, CPU, speed, sound)
+After=local-fs.target
+RequiresMountsFor=/boot/efi
+
+[Service]
+Type=exec
+ExecStart=/usr/local/sbin/w3-inspect
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

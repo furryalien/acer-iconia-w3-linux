@@ -1,0 +1,4 @@
+# W3-810: compressed swap in RAM (zram-tools). lzo-rle: the zram compressor built into this kernel
+ALGO=lzo-rle
+PERCENT=50
+PRIORITY=100

@@ -1,0 +1,131 @@
+#!/bin/bash
+# W3-810: install the running Linux (from the USB stick) onto the internal storage.
+#  1. checks: running from USB, internal disk layout as expected, Windows partition (p4) not
+#     hibernated or dirty (ntfsresize --info), and enough free space in it
+#  2. saves the partition table to the stick (w3diag/gpt-before-install.bin)
+#  3. shrinks the Windows file system to 30 GiB (ntfsresize), then shrinks partition 4 to match,
+#     keeping its start, type and unique GUID (what Windows' boot configuration refers to)
+#  4. creates partition 7 "W3LINUX" (ext4) in the freed space and copies the system onto it
+#  5. adds "W3 Linux (internal storage)" as the first, default entry of the stick's boot menu
+# Started only by the boot entry that passes "w3install". Log: /boot/efi/w3install.txt
+set -euo pipefail
+LOG=/boot/efi/w3install.txt
+exec > >(tee -a "$LOG") 2>&1
+DISK=/dev/mmcblk0
+WIN=${DISK}p4
+WIN_BYTES=$((30 * 1024 * 1024 * 1024))          # Windows file system size after shrinking
+MARGIN=$((4 * 1024 * 1024 * 1024))               # Windows must keep at least this much free
+T=/run/w3int
+say() { echo; echo "==> $*"; }
+fail() {
+	echo; echo "**************************************************************"
+	echo "STOPPED: $*"
+	echo "Nothing after this point was changed. Details: w3install.txt on the stick."
+	echo "**************************************************************"
+	sync; sleep 600; exit 1
+}
+trap 'fail "unexpected error at line $LINENO (see the messages above)"' ERR
+
+echo "===== $(date) w3-install-internal ====="
+chvt 1 2>/dev/null || true
+
+say "1/6 checks"
+ROOTDEV=$(findmnt -no SOURCE /)
+case "$ROOTDEV" in /dev/sd*) echo "running from $ROOTDEV (USB): ok" ;; *) fail "not running from the USB stick (root is $ROOTDEV)" ;; esac
+for c in sgdisk ntfsresize rsync mkfs.ext4 blkid partx; do command -v $c >/dev/null || fail "missing tool: $c"; done
+[ -b "$WIN" ] || fail "$WIN not found"
+[ "$(blockdev --getss $DISK)" = 512 ] || fail "unexpected sector size"
+sgdisk -p $DISK
+[ "$(blkid -o value -s TYPE $WIN)" = ntfs ] && [ "$(blkid -o value -s LABEL $WIN)" = Acer ] || fail "partition 4 is not the NTFS 'Acer' (Windows) partition"
+info() { sgdisk -i "$1" $DISK | sed -n "s/^$2: *//p" | head -1; }
+EXIST=$(sgdisk -p $DISK | awk '$7=="W3LINUX"{print $1}')
+if [ -n "$EXIST" ]; then
+	echo "partition $EXIST 'W3LINUX' already exists: skipping the resize, copying the system again"
+	LNX=${DISK}p$EXIST
+else
+	P4S=$(info 4 'First sector' | awk '{print $1}'); P4E=$(info 4 'Last sector' | awk '{print $1}')
+	P4G=$(info 4 'Partition unique GUID'); P4T=$(info 4 'Partition GUID code' | awk '{print $1}')
+	P4N=$(info 4 'Partition name' | tr -d "'"); P4A=$(info 4 'Attribute flags')
+	P5S=$(info 5 'First sector' | awk '{print $1}')
+	echo "p4: sectors $P4S-$P4E, GUID $P4G, type $P4T, name '$P4N', attributes $P4A; p5 starts at $P5S"
+	[ "$P5S" -gt "$P4E" ] || fail "partition 5 is not after partition 4"
+	CUR=$(( (P4E - P4S + 1) * 512 ))
+	[ "$CUR" -gt $((WIN_BYTES + 8 * 1024 * 1024 * 1024)) ] || fail "Windows partition is already small ($CUR bytes)"
+
+	echo "-- ntfsresize --info"
+	if ! ntfsresize --info $WIN > /run/w3ntfsinfo 2>&1; then
+		cat /run/w3ntfsinfo
+		fail "Windows' file system is not ready to resize. Usually this means Windows was not fully shut down
+(Fast Startup). Start Windows, then hold Shift while choosing Shut down (or run 'shutdown /s /t 0'),
+and try this boot entry again."
+	fi
+	cat /run/w3ntfsinfo
+	MIN=$(sed -n 's/.*You might resize at \([0-9]*\) bytes.*/\1/p' /run/w3ntfsinfo)
+	[ -n "$MIN" ] || fail "could not read the smallest possible Windows size"
+	[ $((MIN + MARGIN)) -le $WIN_BYTES ] || fail "Windows needs $MIN bytes; 30 GiB would leave less than 4 GiB free for it"
+	echo "Windows: smallest size $MIN bytes; new size $WIN_BYTES bytes"
+	ntfsresize --no-action --size $WIN_BYTES $WIN || fail "ntfsresize test run failed"
+
+	NEWE=$(( P4S + WIN_BYTES / 512 + 2048 - 1 ))            # 1 MiB more than the file system
+	NEWE=$(( (NEWE / 2048 + 1) * 2048 - 1 ))                 # end on a 1 MiB boundary
+	S7=$(( NEWE + 1 )); E7=$(( P5S - 1 ))
+	[ $(( (E7 - S7 + 1) * 512 )) -gt $((8 * 1024 * 1024 * 1024)) ] || fail "less than 8 GiB would be free for Linux"
+	echo "plan: p4 sectors $P4S-$NEWE ($(( (NEWE-P4S+1)/2048 )) MiB); p7 W3LINUX sectors $S7-$E7 ($(( (E7-S7+1)/2048 )) MiB)"
+
+	echo
+	echo "The Windows partition will now be shrunk and Linux installed into the freed space."
+	echo "To cancel, hold the power button within 20 seconds."
+	for i in $(seq 20 -1 1); do printf '\r%2d ' $i; sleep 1; done; echo
+
+	say "2/6 saving the partition table to the stick"
+	mkdir -p /boot/efi/w3diag
+	sgdisk --backup=/boot/efi/w3diag/gpt-before-install.bin $DISK
+	sgdisk -p $DISK > /boot/efi/w3diag/gpt-before-install.txt
+	sync
+
+	say "3/6 shrinking the Windows file system (several minutes)"
+	echo y | ntfsresize --size $WIN_BYTES $WIN
+
+	say "4/6 shrinking partition 4 and creating partition 7"
+	ATTR=()
+	A=$((16#${P4A:-0}))
+	for b in $(seq 0 63); do [ $(( (A >> b) & 1 )) = 1 ] && ATTR+=(-A "4:set:$b"); done
+	sgdisk -d 4 -n "4:$P4S:$NEWE" -t "4:$P4T" -u "4:$P4G" -c "4:$P4N" "${ATTR[@]}" $DISK
+	sgdisk -n "7:$S7:$E7" -t 7:8300 -c 7:W3LINUX $DISK
+	partx -u $DISK || true; udevadm settle; sleep 2
+	sgdisk -p $DISK
+	[ "$(info 4 'Partition unique GUID')" = "$P4G" ] && [ "$(info 4 'First sector' | awk '{print $1}')" = "$P4S" ] || fail "partition 4 was not recreated as expected (backup: w3diag/gpt-before-install.bin)"
+	LNX=${DISK}p7
+	mkdir -p $T
+	mount -t ntfs3 -o ro $WIN $T && { ls -d $T/Windows/System32 >/dev/null && echo "Windows file system reads fine after the resize"; umount $T; } || echo "note: read check of the Windows partition failed; Windows will run a disk check at its next start"
+fi
+[ -b "$LNX" ] || fail "$LNX not found"
+
+say "5/6 copying the system to the internal storage"
+mountpoint -q $T && umount $T || true
+mkfs.ext4 -F -q -L W3LINUX "$LNX"
+mkdir -p $T; mount -o noatime "$LNX" $T
+rsync -aHAXx --numeric-ids --info=progress2 --exclude=/var/tmp/'*' --exclude=/lost+found / $T/
+PU=$(blkid -o value -s PARTUUID "$LNX")
+sed -i "s|^PARTUUID=[^ ]*\( */ \)|PARTUUID=$PU\1|" $T/etc/fstab
+cat $T/etc/fstab
+sync; umount $T
+
+say "6/6 boot menu: internal storage first"
+G=/boot/efi/EFI/BOOT/grub.cfg
+cp "$G" "$G.before-internal"
+ARGS=$(sed -n '0,/^menuentry "W3 Linux (desktop)"/d; s/^ *linux \/w3\/bzImage //p' "$G.before-internal" | head -1)
+IARGS=$(echo "$ARGS" | sed "s|root=PARTUUID=[^ ]*|root=PARTUUID=$PU|")
+awk -v a="$IARGS" '
+	/^menuentry "W3 Linux \(internal storage\)"/ { skip=1; next }   # an entry from an earlier run
+	skip { if (/^}/) skip=0; next }
+	!done && /^menuentry/ { print "menuentry \"W3 Linux (internal storage)\" {"; print "  set gfxpayload=keep"; print "  linux /w3/bzImage " a; print "}"; done=1 }
+	{ print }' "$G.before-internal" > "$G"
+grep -A2 'internal storage' "$G"
+sync
+echo
+echo "DONE. Linux is on the internal storage (partition 7, $LNX)."
+echo "The stick still starts it: keep the stick plugged in, the first menu entry boots the internal copy."
+echo "Windows will check its disk once at its next start; that is expected after a resize."
+echo "Rebooting in 30 seconds."
+sleep 30; systemctl reboot
