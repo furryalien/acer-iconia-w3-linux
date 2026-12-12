@@ -8,4 +8,5 @@
 | No sound | Realtek RT5640 + Intel SST DSP | in progress in the ElitePad project |
 | No cameras | ISP firmware not in linux-firmware | none known |
 | Runs from USB only | the internal eMMC still holds Windows | installing to eMMC is possible now that it is visible; not done |
+| No Wi-Fi Direct (p2p) | the 2013 BCM4330 firmware times out creating `p2p-dev-wlan0`; normal Wi-Fi works | none needed for normal use |
 | Wi-Fi patch is local | patch 0102 changes all brcmfmac SDIO transfers that start unaligned | see the upstreaming notes in [wifi-bcm4330.md](wifi-bcm4330.md) |

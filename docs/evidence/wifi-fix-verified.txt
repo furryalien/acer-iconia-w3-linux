@@ -1,0 +1,21 @@
+# Excerpt: diagnostic boot with patch 0102 (brcmfmac.w3align=1), attempt 1 - Wi-Fi up
+# kernel 6.12.117-elitepad, firmware brcmfmac4330-sdio.bin (Debian firmware-brcm80211), nvram bcm94330fcbga_EVT5.txt
+
+brcmfmac: brcmf_w3_wtest: W3DIAG wtest T1 bank1 aligned 11 blocks: 704 bytes at 0x37800 write ok, readback matches
+brcmfmac: brcmf_w3_wtest: W3DIAG wtest T2 bank1 same pattern as nvram: 708 bytes at 0x37d3c write ok, readback matches
+brcmfmac: brcmf_sdio_w3diag_wtests: W3DIAG wtest T3 bank2 single word at 0x47ffc: write ok, readback 12345678 (err 0) matches
+brcmfmac: brcmf_w3_wtest: W3DIAG wtest T4 bank2 aligned 11 blocks: 704 bytes at 0x47800 write ok, readback matches
+brcmfmac: brcmf_sdio_w3diag_wtests: W3DIAG wtests: all passed
+brcmfmac: brcmf_c_preinit_dcmds: Firmware: BCM4330/4 wl0: Jan 23 2013 17:46:35 version 5.90.195.114 FWID 01-cafa6b3e
+brcmfmac: CONSOLE: wl0: Broadcom BCM4330 802.11 Wireless Controller 5.90.195.114
+
+# T2 again, now split by patch 0102: 4 bytes in byte mode, then 11 aligned blocks
+[   11.715905] brcmfmac: brcmf_sdiod_ramrw write 708 bytes at offset 0x00007d3c in window 0x00030000
+[   11.715926] mmc2: starting CMD53 arg 95fa7804 flags 000001b5
+[   11.715975] mmc2:     blksz 4 blocks 1 flags 00000100 tsac 1000 ms nsac 0
+[   11.716012] mmc2: req done (CMD53): 0: 00001000 00000000 00000000 00000000
+[   11.716025] mmc2:     4 bytes transferred: 0
+[   11.716050] mmc2: starting CMD53 arg 9dfa800b flags 000001b5
+[   11.716067] mmc2:     blksz 64 blocks 11 flags 00000100 tsac 1000 ms nsac 0
+[   11.716144] mmc2: req done (CMD53): 0: 00001000 00000000 00000000 00000000
+[   11.716157] mmc2:     704 bytes transferred: 0

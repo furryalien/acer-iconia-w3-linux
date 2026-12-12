@@ -16,7 +16,7 @@ The ElitePad uses an Atheros chip instead.
 | USB (OTG port: keyboard, stick, hub) | ✅ | ElitePad patches 0001-0002 (EHCI host mode) |
 | Touchscreen | ✅ | ElitePad patches 0004-0005 (GPIO `INT33B2`, I2C `INT33B1`) |
 | Internal eMMC (64 GB) | ✅ visible | read-only use so far (Windows partitions are read for the Wi-Fi settings file) |
-| **Wi-Fi (Broadcom BCM4330, SDIO 02d0:4330)** | ✅ | **this repo's patch 0102**; firmware-brcm80211 + the tablet's own Wi-Fi settings file copied from the Windows driver ([details](docs/wifi-bcm4330.md)) |
+| **Wi-Fi (Broadcom BCM4330, SDIO 02d0:4330)** | ✅ scans and connects (WPA2) | **this repo's patch 0102**; Debian firmware 5.90.195.114 + the tablet's own Wi-Fi settings file copied from the Windows driver ([details](docs/wifi-bcm4330.md)). Wi-Fi Direct (p2p) is not available |
 | Desktop | ✅ | Xfce on X11 (software rendering), Onboard on-screen keyboard |
 | Battery level | ❌ | battery is read over I2C in a way Linux does not support (`AE_BAD_PARAMETER for GenericSerialBus`); xfce4-power-manager removed because it crashed on it |
 | Suspend | ❌ | the chip cannot resume; sleep is masked |

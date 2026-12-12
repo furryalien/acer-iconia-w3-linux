@@ -88,10 +88,24 @@ Module option `brcmfmac.w3align`:
 The split was simulated against a copy of the MMC core's byte/block decision (`sdio_io_rw_ext_helper`) for every transfer seen in the traces.
 Unpatched, the simulation reproduces the exact hanging command.
 
-## Result
+## Result (verified on the tablet, 2026-12-12)
 
-Wi-Fi works with patch 0102 on the tablet (first confirmed 2026-12-12), with Debian's `brcmfmac4330-sdio.bin` and the tablet's own `bcm94330fcbga_EVT5.txt`.
-The diagnostic boot records which attempt succeeded and the firmware version string in `w3wifi-debug.txt`, and saves the working options to `/etc/modprobe.d/w3-brcmfmac.conf`.
+The diagnostic boot (v4 helper) succeeded on **attempt 1**: Debian's firmware with patch 0102 at its default `w3align=1`. The byte-mode-only and Windows-firmware fallbacks were not needed.
+
+- **All four write tests pass**, including **T2**, the exact pattern that used to hang. The driver now sends it as one 4-byte byte-mode CMD53 at `0xfd3c` (`arg 95fa7804`), then 11 aligned blocks at `0xfd40` (`arg 9dfa800b`), and both complete. This matches the simulation command for command.
+- **Firmware:** `BCM4330/4 wl0: Jan 23 2013 17:46:35 version 5.90.195.114 FWID 01-cafa6b3e`.
+- **Networks:** `wlan0` came up, NetworkManager listed about 20 networks in range, and connecting to a WPA2 network worked.
+- **Saved setting:** `options brcmfmac w3align=1` in `/etc/modprobe.d/w3-brcmfmac.conf`. That is the same as the default.
+
+Evidence: [evidence/wifi-fix-verified.txt](evidence/wifi-fix-verified.txt).
+
+Harmless messages that remain:
+- `p2p-dev-wlan0 … timeout`: this 2013 firmware cannot create the Wi-Fi Direct device that NetworkManager asks for. Normal Wi-Fi is unaffected.
+- `ND offload err = -52` and several `feature check failed: -23`: the firmware predates those features.
+- `mmc2: CMD8 -110` at boot: normal SDIO card detection.
+
+The Windows driver's setup file (`bcmdhd63.inf`) sets only Wi-Fi options, such as power saving and roaming, and no SDIO bus settings.
+So Windows avoids the hang inside its own SD bus driver, not through a driver setting that Linux could copy.
 
 ## Running the diagnostics yourself
 
@@ -105,6 +119,9 @@ Boot **"W3 Linux, Wi-Fi DIAGNOSTIC"** from the stick's menu. This entry sets `mo
 - Stops at the first attempt that gives a `wl*` interface, saves the options to `/etc/modprobe.d/w3-brcmfmac.conf`, and lists the visible networks.
 
 The summary is `w3wifi-debug.txt`, and each attempt's full kernel log is `w3diag/attemptN.txt`.
+
+**Privacy:** `w3diag/acpi/` contains every ACPI table, including `MSDM`, which holds the tablet's Windows product key.
+The summary also lists nearby Wi-Fi network names. Don't publish these files as they are.
 Normal boots write a short status to `w3wifi.txt`. On the tablet, these files are under `/boot/efi/` and readable with `sudo`.
 
 ## Upstreaming
