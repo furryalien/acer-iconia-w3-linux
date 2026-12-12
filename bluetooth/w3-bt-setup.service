@@ -1,0 +1,12 @@
+[Unit]
+Description=W3-810 Bluetooth: firmware from the Windows driver, load the BCM4330 driver, report
+After=local-fs.target
+RequiresMountsFor=/boot/efi
+
+[Service]
+# exec (not oneshot): the desktop does not wait for the attempts, which can take a few minutes
+Type=exec
+ExecStart=/usr/local/sbin/w3-bt-setup
+
+[Install]
+WantedBy=multi-user.target

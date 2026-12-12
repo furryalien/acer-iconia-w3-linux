@@ -1,0 +1,199 @@
+#!/bin/sh
+# W3-810 Bluetooth (BCM4330 on the Cloverview UART, ACPI BCM2E12 under \_SB.URT0).
+#  1. copies the BCM4330B1 patch file (.hcd) from the Windows driver store, read-only, once
+#  2. loads hci_uart (blacklisted for autoload so the firmware is in place first), trying a short
+#     ladder of settings until the controller comes up, and remembers the one that worked
+#  3. gives the controller an address if its chip only carries the Broadcom default
+#  4. writes a full report to the stick: /boot/efi/w3bt.txt (previous run: w3bt.prev.txt)
+# Diagnostic files (the Windows Bluetooth INF and .hcd candidates) go to /boot/efi/w3diag/bt/.
+REP=/boot/efi/w3bt.txt
+[ -f "$REP" ] && mv -f "$REP" /boot/efi/w3bt.prev.txt
+exec >"$REP" 2>&1
+FW=/lib/firmware/brcm/BCM4330B1.hcd
+ST=/var/lib/w3-bt; mkdir -p "$ST"
+DIAG=/boot/efi/w3diag/bt
+sec() { echo; echo "== $*"; }
+mountpoint -q /sys/kernel/debug || mount -t debugfs none /sys/kernel/debug 2>/dev/null
+
+echo "== $(date) w3-bt-setup on $(uname -r)"
+echo "cmdline: $(cat /proc/cmdline)"
+systemctl stop bluetooth.service 2>/dev/null
+
+sec "UART controllers (INT33BC) and the Bluetooth ACPI device (BCM2E12)"
+for d in /sys/bus/acpi/devices/INT33BC:* /sys/bus/acpi/devices/BCM2E12:*; do
+	[ -e "$d" ] || continue
+	echo "$(basename "$d"): status $(cat "$d/status" 2>/dev/null) path $(cat "$d/path" 2>/dev/null) physical: $(ls "$d" | grep -c physical_node)"
+done
+ls -l /sys/bus/platform/devices/ | grep -i INT33BC
+for d in /sys/bus/platform/devices/INT33BC:*; do
+	[ -e "$d" ] && echo "$(basename "$d") driver: $(basename "$(readlink "$d/driver" 2>/dev/null)" 2>/dev/null)"
+done
+echo "serdev devices: $(ls /sys/bus/serial/devices 2>/dev/null | tr '\n' ' ')"
+lsmod | grep -E '^(8250_clv|hci_uart|btbcm|bluetooth) '
+echo "-- kernel: UART driver"
+dmesg | grep -iE '8250_clv|INT33BC|Cloverview HSU|ttyS' | tail -20
+
+sec "firmware (.hcd)"
+# The Windows driver (btwserialbus.inf, UTF-16) holds 13 BCM4330B1 patch files for different
+# modules; the INF says which one goes with ACPI\BCM2E12.  Resolved once, recorded in $ST/fw-source
+# ("inf": taken from the INF; "checked": INF looked at but not conclusive, first BCM4330B1 file kept).
+SRC=$(cat "$ST/fw-source" 2>/dev/null)
+echo "previous selection: ${SRC:-none} $(cat "$ST/fw-name" 2>/dev/null)"
+if [ ! -s "$FW" ] || [ -z "$SRC" ]; then
+	M=/run/w3win; mkdir -p $M "$DIAG"
+	cat > /run/w3inf.awk <<'AWK'
+# 3 passes over one INF: 1) install sections of BCM2E12 lines + [Strings]
+# 2) sections referenced (AddReg/CopyFiles/Include/Needs) from them  3) print them, extract .hcd names
+function trim(x) { gsub(/^[ \t]+|[ \t]+$/, "", x); return x }
+function expand(l,   k, v, n) { n = 0
+	while (n++ < 20 && match(l, /%[^%]+%/)) { k = tolower(substr(l, RSTART + 1, RLENGTH - 2)); v = (k in str) ? str[k] : "?" k "?"
+		l = substr(l, 1, RSTART - 1) v substr(l, RSTART + RLENGTH) }
+	return l }
+function insec(x,   t) { for (t in inst) if (index(x, t) == 1) return 1; return (x in ref) }
+FNR == 1 { pass++ }
+{ line = $0; sub(/;.*/, "", line) }
+line ~ /^[ \t]*\[/ { sec = tolower(trim(line)); gsub(/[\[\]]/, "", sec); if (pass == 3 && insec(sec)) print "SECTION [" sec "]"; next }
+pass == 1 && sec == "strings" && index(line, "=") { k = tolower(trim(substr(line, 1, index(line, "=") - 1))); v = trim(substr(line, index(line, "=") + 1)); gsub(/"/, "", v); str[k] = v; next }
+pass == 1 && tolower(line) ~ /bcm2e12/ && index(line, "=") { split(substr(line, index(line, "=") + 1), a, ","); t = tolower(trim(a[1])); if (t != "" && t !~ /^"/) inst[t] = 1; next }
+pass == 2 && insec(sec) && tolower(line) ~ /^[ \t]*(addreg|copyfiles|include|needs)[ \t]*=/ {
+	n = split(substr(line, index(line, "=") + 1), b, ","); for (i = 1; i <= n; i++) ref[tolower(trim(b[i]))] = 1; next }
+pass == 3 && insec(sec) && trim(line) != "" { e = expand(line); print "  " trim(e)
+	l = tolower(e); while (match(l, /[a-z0-9_.]+\.hcd/)) { print "HCD " substr(e, RSTART, RLENGTH); e = substr(e, RSTART + RLENGTH); l = substr(l, RSTART + RLENGTH) } }
+AWK
+	for p in /dev/mmcblk0p*; do
+		mount -t ntfs3 -o ro "$p" $M 2>/dev/null || continue
+		D="$M/Windows/System32/DriverStore/FileRepository"
+		if [ -d "$D" ]; then
+			echo "-- searching $p"
+			pick=""; hcds=""
+			for inf in "$D"/*/*.inf; do
+				# Windows INFs are often UTF-16
+				if [ "$(head -c2 "$inf" | od -An -tx1 | tr -d ' ')" = fffe ]; then
+					iconv -f UTF-16 -t UTF-8 "$inf" 2>/dev/null
+				else
+					cat "$inf"
+				fi | tr -d '\r' > /run/w3inf.txt
+				grep -qi 'BCM2E12' /run/w3inf.txt || continue
+				dir=$(dirname "$inf"); echo "BCM2E12 INF: ${inf#$M}"
+				cp -f /run/w3inf.txt "$DIAG/$(basename "$inf").utf8.txt"
+				grep -i 'BCM2E12' /run/w3inf.txt | head -10 | sed 's/^/   line: /'
+				awk -f /run/w3inf.awk /run/w3inf.txt /run/w3inf.txt /run/w3inf.txt > /run/w3infres
+				grep -v '^HCD ' /run/w3infres | head -60 | sed 's/^/   /'
+				h=$(sed -n 's/^HCD //p' /run/w3infres | sort -u)
+				echo "   .hcd named for BCM2E12: $(echo $h)"
+				hcds="$hcds $h"
+				if [ "$(echo "$h" | grep -c .)" = 1 ]; then
+					pick=$(find "$dir" -maxdepth 1 -type f -iname "$h" | head -1)
+				fi
+			done
+			# all BCM4330B1 patch files for the record (each names its module inside)
+			for f in $(find "$D" -maxdepth 2 -type f -iname 'BCM4330B1*.hcd' 2>/dev/null | sort); do
+				echo "   $(basename "$f"): $(tr -c "[:print:]" "\n" < "$f" 2>/dev/null | grep -m1 -E "MHz")"
+				[ -f "$DIAG/$(basename "$f")" ] || cp -f "$f" "$DIAG/" 2>/dev/null
+			done
+			if [ -n "$pick" ]; then
+				mkdir -p /lib/firmware/brcm; cp -f "$pick" "$FW"
+				echo inf > "$ST/fw-source"; basename "$pick" > "$ST/fw-name"
+				echo "copied (named by the INF): ${pick#$M} -> $FW"
+			elif [ ! -s "$FW" ]; then
+				first=$(find "$D" -maxdepth 2 -type f -iname 'BCM4330B1*.hcd' 2>/dev/null | sort | head -1)
+				if [ -n "$first" ]; then
+					mkdir -p /lib/firmware/brcm; cp -f "$first" "$FW"; basename "$first" > "$ST/fw-name"
+					echo "copied (INF not conclusive, first BCM4330B1 file): ${first#$M} -> $FW"
+				fi
+				echo checked > "$ST/fw-source"
+			else
+				echo "INF not conclusive (named:$hcds); keeping $(cat "$ST/fw-name" 2>/dev/null)"
+				echo checked > "$ST/fw-source"
+			fi
+		fi
+		umount $M
+		[ -n "$(cat "$ST/fw-source" 2>/dev/null)" ] && break
+	done
+	[ -s "$FW" ] || echo "no BCM4330 .hcd found; the controller will run its ROM firmware"
+fi
+ls -l /lib/firmware/brcm/BCM* 2>&1
+[ -s "$FW" ] && echo "sha256: $(sha256sum "$FW" | cut -d' ' -f1)"
+
+# -- one attempt: load hci_uart with $1 and wait for a working controller
+ok=""
+attempt() {
+	sec "attempt: hci_uart $1"
+	modprobe -r hci_uart 2>/dev/null; sleep 1
+	N0=$(dmesg | wc -l)
+	new() { dmesg | tail -n +$((N0+1)); }
+	modprobe hci_uart dyndbg=+p $1 || { echo "modprobe failed"; return 1; }
+	i=0; while [ $i -lt 20 ] && [ ! -e /sys/class/bluetooth/hci0 ]; do sleep 1; i=$((i+1)); done
+	[ -e /sys/class/bluetooth/hci0 ] || { echo "no hci0 after 20 s"; new | grep -iE 'hci_uart|hci_bcm|BCM2E12|serial0|Bluetooth' | tail -30; return 1; }
+	sleep 6	# the kernel powers the controller once at registration: firmware download, then off
+	new | grep -E 'BCM:|hci_bcm|hci0|serial0' | head -40
+	if new | grep -q 'Using default device address'; then
+		A=$(cat "$ST/bdaddr" 2>/dev/null)
+		if [ -z "$A" ]; then
+			j=0; while [ $j -lt 40 ] && [ ! -e /sys/class/net/wlan0/address ]; do sleep 1; j=$((j+1)); done
+			W=$(cat /sys/class/net/wlan0/address 2>/dev/null)
+			if [ -n "$W" ]; then
+				# Wi-Fi address + 1, the usual pairing on Broadcom Wi-Fi/Bluetooth combo chips
+				A=$(printf '%s:%02x' "${W%:*}" $(( (0x${W##*:} + 1) % 256 )))
+			else
+				A=$(od -An -N5 -tx1 /dev/urandom | awk '{ printf "02:%s:%s:%s:%s:%s\n",$1,$2,$3,$4,$5 }')
+			fi
+			echo "$A" > "$ST/bdaddr"
+		fi
+		# (the kernel would read a BDADDR EFI variable here, but this tablet boots with noefi)
+		echo "chip has the Broadcom default address; setting $A"
+		btmgmt --index 0 public-addr "$A" 2>&1 | tail -2
+		sleep 2
+	fi
+	rfkill unblock bluetooth 2>/dev/null
+	hciconfig hci0 up 2>&1
+	sleep 2
+	hciconfig -a hci0 2>&1
+	if hciconfig hci0 2>/dev/null | grep -q 'UP RUNNING'; then ok="$1"; return 0; fi
+	echo "controller did not come up"
+	new | grep -iE 'hci_uart|hci_bcm|btbcm|BCM:|hci0|BCM2E12|serial0' | tail -40
+	return 1
+}
+
+LAST=$(cat "$ST/params" 2>/dev/null)
+for p in "$LAST" "w3_gpios=1 w3_no_irq=1" "w3_gpios=1 w3_no_irq=1 w3_oper_speed=115200" \
+         "w3_no_irq=1 w3_oper_speed=115200" "w3_gpios=1 w3_oper_speed=115200"; do
+	[ -n "$p" ] || continue
+	[ -n "$TRIED" ] && echo "$TRIED" | grep -qxF "$p" && continue
+	TRIED="$TRIED
+$p"
+	attempt "$p" && break
+done
+
+sec "result"
+if [ -n "$ok" ]; then
+	echo "BLUETOOTH WORKS with: hci_uart $ok"
+	echo "$ok" > "$ST/params"
+	echo "patch file: $(cat "$ST/fw-name" 2>/dev/null) ($(cat "$ST/fw-source" 2>/dev/null))"
+	dmesg | grep -E 'BCM4330B1 .*(MHz|build)' | tail -2
+	sec "radio test: 20 s device discovery (counts and signal strengths only, no names or addresses)"
+	# line-buffered: timeout stops btmgmt, and block-buffered output would be lost
+	stdbuf -oL -eL timeout 25 btmgmt --index 0 find > /run/w3btscan 2>&1
+	n=$(grep -c 'dev_found' /run/w3btscan)
+	echo "devices found: $n"
+	grep -o 'type [A-Z/]* rssi -*[0-9]*' /run/w3btscan | sort | uniq -c | sort -rn | head -20
+	grep -vE 'dev_found|name |^[[:space:]]*$|eir_len' /run/w3btscan | grep -viE '([0-9A-F]{2}:){5}' | head -10
+	rm -f /run/w3btscan
+else
+	echo "BLUETOOTH NOT WORKING (all attempts failed)"
+	modprobe -r hci_uart 2>/dev/null; modprobe hci_uart dyndbg=+p w3_gpios=1 w3_no_irq=1
+fi
+
+sec "UART state (tx/rx counters and modem lines per port)"
+cat /proc/tty/driver/serial 2>&1 | grep -v 'uart:unknown'
+sec "GPIO state (GPO0 pin 40 host-wake, GPO1 pins 73 58 14 outputs)"
+cat /sys/kernel/debug/gpio 2>&1 | grep -iE 'gpiochip|INT33B2|hci|bcm|shutdown|wakeup|reset|serial0' | head -40
+sec "controller"
+hciconfig -a 2>&1
+btmgmt info 2>&1 | head -20
+rfkill list 2>&1
+sec "all Bluetooth/UART kernel messages since boot"
+dmesg | grep -iE '8250_clv|INT33BC|ttyS|serdev|serial0|BCM2E12|hci_uart|hci_bcm|btbcm|BCM:|Bluetooth|hci0' | tail -150
+
+systemctl start --no-block bluetooth.service 2>/dev/null
+sync

@@ -1,0 +1,210 @@
+From: acer-iconia-w3-linux
+Subject: [PATCH] serial: 8250: add Intel Cloverview HSU UART driver (ACPI INT33BC)
+
+The Atom Z2760 "Clover Trail" high-speed UARTs are the Penwell HSU block
+enumerated through ACPI (INT33BC) rather than PCI, so no driver binds them.
+Add a small platform driver reusing 8250_mid's Penwell fractional baud
+clock (PS/MUL/DIV, 50 MHz reference), PIO only.  Registering the port with
+the platform device as parent lets serdev enumerate ACPI children such as
+the BCM4330 Bluetooth (BCM2E12) of the Acer Iconia W3-810.
+
+At probe the driver logs the UART registers and a scratch-register test,
+so a dead (unpowered/unclocked) block is visible in dmesg.
+
+SPDX-License-Identifier: GPL-2.0-only
+---
+--- a/drivers/tty/serial/8250/8250_clv.c
++++ b/drivers/tty/serial/8250/8250_clv.c
+@@ -0,0 +1,162 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * 8250_clv.c - Intel Cloverview (Atom Z2760 "Clover Trail") HSU UART, ACPI INT33BC
++ *
++ * The Clover Trail high-speed UARTs are the Penwell HSU block (same register
++ * layout: ports at +0x80/+0x100/+0x180, DMA at +0x400, PS/MUL/DIV baud clock
++ * registers), but enumerated through ACPI (INT33BC) instead of PCI, so
++ * 8250_mid does not bind them.  This driver reuses 8250_mid's Penwell setup:
++ * 16750 mode, 50 MHz reference, fractional baud via PS/MUL/DIV.  DMA (ACPI
++ * INTL0004) is not used; the port runs in PIO mode with the 64-byte FIFO.
++ *
++ * On the Acer Iconia W3-810, \_SB.URT0 carries the BCM4330 Bluetooth (BCM2E12)
++ * as an ACPI serdev child, so registering the port lets hci_bcm bind to it.
++ *
++ * Based on 8250_mid.c, Copyright (C) 2015 Intel Corporation,
++ * Author: Heikki Krogerus <heikki.krogerus@linux.intel.com>
++ */
++
++#include <linux/bitops.h>
++#include <linux/io.h>
++#include <linux/log2.h>
++#include <linux/mod_devicetable.h>
++#include <linux/module.h>
++#include <linux/platform_device.h>
++#include <linux/rational.h>
++#include <linux/serial_8250.h>
++#include <linux/serial_reg.h>
++
++#include "8250.h"
++
++#define CLV_UART_PS	0x30
++#define CLV_UART_MUL	0x34
++#define CLV_UART_DIV	0x38
++
++static unsigned long clv_freq = 50000000;
++module_param_named(freq, clv_freq, ulong, 0444);
++MODULE_PARM_DESC(freq, "HSU reference clock in Hz (Penwell/Cloverview: 50000000)");
++
++struct clv8250 {
++	int line;
++};
++
++/* Same fractional divider maths as mid8250_set_termios() in 8250_mid.c */
++static void clv8250_set_termios(struct uart_port *p, struct ktermios *termios,
++				const struct ktermios *old)
++{
++	unsigned int baud = tty_termios_baud_rate(termios);
++	unsigned short ps = 16;
++	unsigned long fuart = baud * ps;
++	unsigned long w = BIT(24) - 1;
++	unsigned long mul, div;
++
++	fuart = fuart ? fuart : 9600 * 16;
++	if (clv_freq < fuart) {
++		if (clv_freq > baud)
++			ps = clv_freq / baud;
++		else
++			ps = 1;
++		fuart = baud * ps;
++	} else {
++		fuart *= rounddown_pow_of_two(clv_freq / fuart);
++	}
++
++	rational_best_approximation(fuart, clv_freq, w, w, &mul, &div);
++	p->uartclk = fuart * 16 / ps;
++
++	writel(ps, p->membase + CLV_UART_PS);
++	writel(mul, p->membase + CLV_UART_MUL);
++	writel(div, p->membase + CLV_UART_DIV);
++
++	dev_dbg(p->dev, "baud %u: ps %u mul %lu div %lu uartclk %u\n",
++		baud, ps, mul, div, p->uartclk);
++
++	serial8250_do_set_termios(p, termios, old);
++}
++
++static int clv8250_probe(struct platform_device *pdev)
++{
++	struct uart_8250_port uart = {};
++	struct clv8250 *clv;
++	struct resource *res;
++	int irq, ret;
++
++	clv = devm_kzalloc(&pdev->dev, sizeof(*clv), GFP_KERNEL);
++	if (!clv)
++		return -ENOMEM;
++
++	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
++	if (!res)
++		return -EINVAL;
++	irq = platform_get_irq(pdev, 0);
++	if (irq < 0)
++		return irq;
++
++	uart.port.dev = &pdev->dev;
++	uart.port.irq = irq;
++	uart.port.private_data = clv;
++	uart.port.type = PORT_16750;
++	uart.port.iotype = UPIO_MEM;
++	uart.port.regshift = 0;
++	uart.port.uartclk = 115200 * 16;
++	uart.port.flags = UPF_FIXED_PORT | UPF_FIXED_TYPE | UPF_SHARE_IRQ;
++	uart.port.set_termios = clv8250_set_termios;
++	uart.port.mapbase = res->start;
++	uart.port.mapsize = resource_size(res);
++	uart.port.membase = devm_ioremap(&pdev->dev, res->start, resource_size(res));
++	if (!uart.port.membase)
++		return -ENOMEM;
++
++	/* Diagnostics: is the block powered and clocked?  The scratch register
++	 * reads back what was written only if the UART responds. */
++	{
++		void __iomem *b = uart.port.membase;
++		u8 scr_old = readb(b + UART_SCR), scr;
++
++		writeb(0x5a, b + UART_SCR);
++		scr = readb(b + UART_SCR);
++		writeb(scr_old, b + UART_SCR);
++		dev_info(&pdev->dev,
++			 "regs: IER %02x IIR %02x LCR %02x MCR %02x LSR %02x MSR %02x scratch %s (%02x) PS %08x MUL %08x DIV %08x\n",
++			 readb(b + UART_IER), readb(b + UART_IIR), readb(b + UART_LCR),
++			 readb(b + UART_MCR), readb(b + UART_LSR), readb(b + UART_MSR),
++			 scr == 0x5a ? "ok" : "FAILED", scr,
++			 readl(b + CLV_UART_PS), readl(b + CLV_UART_MUL), readl(b + CLV_UART_DIV));
++	}
++
++	ret = serial8250_register_8250_port(&uart);
++	if (ret < 0)
++		return dev_err_probe(&pdev->dev, ret, "registering 8250 port failed\n");
++
++	clv->line = ret;
++	platform_set_drvdata(pdev, clv);
++	dev_info(&pdev->dev, "Cloverview HSU at 0x%llx irq %d as ttyS%d (PIO, ref clock %lu Hz)\n",
++		 (unsigned long long)res->start, irq, clv->line, clv_freq);
++	return 0;
++}
++
++static void clv8250_remove(struct platform_device *pdev)
++{
++	struct clv8250 *clv = platform_get_drvdata(pdev);
++
++	serial8250_unregister_port(clv->line);
++}
++
++static const struct acpi_device_id clv8250_acpi_match[] = {
++	{ "INT33BC" },
++	{ }
++};
++MODULE_DEVICE_TABLE(acpi, clv8250_acpi_match);
++
++static struct platform_driver clv8250_platform_driver = {
++	.driver = {
++		.name = "8250_clv",
++		.acpi_match_table = clv8250_acpi_match,
++	},
++	.probe = clv8250_probe,
++	.remove_new = clv8250_remove,
++};
++module_platform_driver(clv8250_platform_driver);
++
++MODULE_DESCRIPTION("Intel Cloverview (Clover Trail) HSU UART, ACPI INT33BC");
++MODULE_LICENSE("GPL");
+--- a/drivers/tty/serial/8250/Kconfig
++++ b/drivers/tty/serial/8250/Kconfig
+@@ -530,6 +530,17 @@
+ 	  Intel Medfield SOC and various other Intel platforms that is not
+ 	  covered by the more generic SERIAL_8250_PCI option.
+ 
++config SERIAL_8250_CLV
++	tristate "Support for Intel Cloverview (Clover Trail) HSU UARTs (ACPI INT33BC)"
++	depends on SERIAL_8250 && ACPI
++	depends on X86 || COMPILE_TEST
++	select RATIONAL
++	help
++	  Selecting this option will enable the high-speed UARTs of the Intel
++	  Atom Z2760 "Clover Trail" (Cloverview) SoC, which are enumerated
++	  through ACPI as INT33BC.  They carry e.g. the Broadcom Bluetooth
++	  controller of the Acer Iconia W3-810.  PIO mode only.
++
+ config SERIAL_8250_PERICOM
+ 	tristate "Support for Pericom and Acces I/O serial ports"
+ 	default SERIAL_8250
+--- a/drivers/tty/serial/8250/Makefile
++++ b/drivers/tty/serial/8250/Makefile
+@@ -39,6 +39,7 @@
+ obj-$(CONFIG_SERIAL_8250_LPSS)		+= 8250_lpss.o
+ obj-$(CONFIG_SERIAL_8250_MEN_MCB)	+= 8250_men_mcb.o
+ obj-$(CONFIG_SERIAL_8250_MID)		+= 8250_mid.o
++obj-$(CONFIG_SERIAL_8250_CLV)		+= 8250_clv.o
+ obj-$(CONFIG_SERIAL_8250_MT6577)	+= 8250_mtk.o
+ obj-$(CONFIG_SERIAL_OF_PLATFORM)	+= 8250_of.o
+ obj-$(CONFIG_SERIAL_8250_OMAP)		+= 8250_omap.o

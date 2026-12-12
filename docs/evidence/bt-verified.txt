@@ -1,0 +1,71 @@
+Bluetooth on the Acer Iconia W3-810, verified 2026-12-12 with kernel 6.12.117-elitepad + patches 0200/0201.
+Excerpt of the w3-bt-setup report (w3bt.txt). The device address is redacted; the vendor prefix (AzureWave) is kept.
+A Bluetooth mouse paired and worked through Blueman after this boot.
+
+## UART driver (patch 0200)
+[    7.126798] 8250_clv INT33BC:00: regs: IER 00 IIR 01 LCR 00 MCR 00 LSR 60 MSR fb scratch ok (5a) PS 00000010 MUL 00000240 DIV 00003d09
+[    7.127509] INT33BC:00: ttyS4 at MMIO 0xffa28080 (irq = 125, base_baud = 115200) is a TI16750
+[    7.128454] serial serial0: tty port ttyS4 registered
+[    7.128537] 8250_clv INT33BC:00: Cloverview HSU at 0xffa28080 irq 125 as ttyS4 (PIO, ref clock 50000000 Hz)
+
+## ACPI GPIOs (patch 0201) and the patch file chosen from the Windows INF
+[   25.707498] hci_uart_bcm serial0-0: ACPI: irq 0, gpio_int_idx 0, 4 GPIOs, init speed 115200, oper speed 4000000
+[   25.707523] hci_uart_bcm serial0-0: using the 4-GPIO mapping (w3_gpios)
+[   25.707532] hci_uart_bcm serial0-0: Unexpected number of ACPI GPIOs: 4
+[   25.708013] hci_uart_bcm serial0-0: ignoring host-wakeup irq 153, runtime PM off (w3_no_irq)
+[   25.708035] hci_uart_bcm serial0-0: GPIOs: shutdown yes, device-wakeup yes, reset yes; irq 0
+HKR,,"BT_RST_N",0x10001, 1
+HKR,,"BT_SHUTDOWN_N",0x10001, 2
+HKR,,"BT_WAKE",0x10001, 0
+HKR,,"BaudRateBeforeConfigDownload",0x10001, 3686400
+HKR,,"BtWakeActiveHigh",0x10001, 1
+HKR,,"HostBaudRateAfterConfigDownload",0x10001, 3686400
+HKR,,"HostWakeActiveHigh",0x10001, 0
+HKR,,"RAMPatchFileName",0x00000, "BCM4330B1_002.001.003.0967.0973.hcd"
+patch file: BCM4330B1_002.001.003.0967.0973.hcd (inf)
+
+## controller bring-up
+[   25.948790] hci0: Set Controller clock (1)
+[   25.952898] hci0: Set Controller UART speed to 4000000 bit/s
+[   26.099464] Bluetooth: hci0: BCM: chip id 62
+[   26.100239] Bluetooth: hci0: BCM: features 0x0f
+[   26.101653] Bluetooth: hci0: BCM4330B1
+[   26.101683] Bluetooth: hci0: BCM4330B1 (002.001.003) build 0000
+[   26.104306] Bluetooth: hci0: BCM4330B1 'brcm/BCM4330B1.hcd' Patch
+[   26.650777] 8250_clv INT33BC:00: baud 115200: ps 16 mul 9216 div 15625 uartclk 29491200
+[   26.650817] hci0: Set Controller clock (1)
+[   26.652927] hci0: Set Controller UART speed to 4000000 bit/s
+[   26.655399] 8250_clv INT33BC:00: baud 4000000: ps 12 mul 24 div 25 uartclk 64000000
+[   26.804047] Bluetooth: hci0: BCM: features 0x0f
+[   26.805361] Bluetooth: hci0: BCM4330B1 37.4 MHz Class 2 AZW NH661 Module
+[   26.805379] Bluetooth: hci0: BCM4330B1 (002.001.003) build 0973
+
+## controller state
+BLUETOOTH WORKS with: hci_uart w3_gpios=1 w3_no_irq=1
+== controller
+hci0:	Type: Primary  Bus: UART
+	BD Address: D0:E7:82:xx:xx:xx  ACL MTU: 1021:8  SCO MTU: 64:1
+	UP RUNNING 
+	RX bytes:5006 acl:0 sco:0 events:350 errors:0
+	TX bytes:58172 acl:0 sco:0 commands:294 errors:0
+	Features: 0xbf 0xfe 0xcf 0xfe 0xdb 0xff 0x7b 0x87
+	Packet type: DM1 DM3 DM5 DH1 DH3 DH5 HV1 HV2 HV3 
+	Link policy: RSWITCH SNIFF 
+	Link mode: PERIPHERAL ACCEPT 
+	Class: 0x100110
+	Service Classes: Object Transfer
+	Device Class: Computer, Handheld
+	HCI Version: 4.0 (0x6)  Revision: 0x13cd
+	LMP Version: 4.0 (0x6)  Subversion: 0x4103
+	Manufacturer: Broadcom Corporation (15)
+
+## pins while on (GPO0 pin 40 = host wake, GPO1 pins 73/58/14)
+gpiochip0: GPIOs 512-607, parent: platform/INT33B2:00, INT33B2:00:
+ gpio-552 (                    |host-wakeup         ) in  hi ACTIVE LOW
+gpiochip1: GPIOs 608-703, parent: platform/INT33B2:01, INT33B2:01:
+ gpio-622 (                    |reset               ) out hi ACTIVE LOW
+ gpio-666 (                    |shutdown            ) out hi 
+ gpio-681 (                    |device-wakeup       ) out hi 
+
+## UART counters
+4: uart:TI16750 mmio:0xFFA28080 irq:125 tx:58172 rx:5006 RTS|CTS|DTR|DSR|CD|RI

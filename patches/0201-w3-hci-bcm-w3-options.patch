@@ -1,0 +1,91 @@
+From: acer-iconia-w3-linux
+Subject: [PATCH] Bluetooth: hci_bcm: options for the Acer Iconia W3-810 BCM2E12
+
+The W3-810 DSDT lists, for BCM2E12, a GpioInt followed by three GpioIo
+outputs.  Add opt-in module parameters (hci_uart.*):
+  w3_gpios=1      map the GPIOs as host-wake, device-wakeup, shutdown and an
+                  active-low reset, so all three outputs are high while on
+  w3_no_irq=1     ignore the host-wake interrupt (keeps the chip powered)
+  w3_oper_speed=N override the 4000000 operating UART speed
+and log the ACPI resources and GPIOs found, for diagnosis.
+
+SPDX-License-Identifier: GPL-2.0-only
+---
+--- a/drivers/bluetooth/hci_bcm.c
++++ b/drivers/bluetooth/hci_bcm.c
+@@ -959,6 +959,38 @@
+ 	{ },
+ };
+ 
++/*
++ * Acer Iconia W3-810 (BCM2E12 on \_SB.URT0): the _CRS lists a GpioInt (host
++ * wake) followed by THREE GpioIo outputs, which the stock mappings do not
++ * expect.  w3_gpios=1 maps them as device-wakeup, shutdown and an active-low
++ * reset, so all three outputs are driven high while the controller is on
++ * (correct whichever of them is BT_REG_ON, BT_WAKE or a reset line).
++ * w3_no_irq=1 ignores the host-wake interrupt, which also disables runtime
++ * PM, so the controller stays powered.  w3_oper_speed overrides the 4000000
++ * operating UART speed used for ACPI devices.
++ */
++static const struct acpi_gpio_params fourth_gpio_low = { 3, 0, true };
++
++static const struct acpi_gpio_mapping acpi_bcm_w3_gpios[] = {
++	{ "host-wakeup-gpios", &first_gpio, 1 },
++	{ "device-wakeup-gpios", &second_gpio, 1 },
++	{ "shutdown-gpios", &third_gpio, 1 },
++	{ "reset-gpios", &fourth_gpio_low, 1 },
++	{ },
++};
++
++static int w3_gpios;
++module_param(w3_gpios, int, 0444);
++MODULE_PARM_DESC(w3_gpios, "ACPI GpioInt-first devices with 4 GPIOs: map the 4th as active-low reset (1)");
++
++static int w3_no_irq;
++module_param(w3_no_irq, int, 0444);
++MODULE_PARM_DESC(w3_no_irq, "Ignore the host-wakeup IRQ; disables runtime PM (1)");
++
++static unsigned int w3_oper_speed;
++module_param(w3_oper_speed, uint, 0444);
++MODULE_PARM_DESC(w3_oper_speed, "Override the operating UART speed of ACPI devices (0 = driver default)");
++
+ static int bcm_resource(struct acpi_resource *ares, void *data)
+ {
+ 	struct bcm_device *dev = data;
+@@ -1170,7 +1202,15 @@
+ 		}
+ 	}
+ 
+-	dev_dbg(dev->dev, "BCM irq: %d\n", dev->irq);
++	if (w3_no_irq && dev->irq > 0) {
++		dev_info(dev->dev, "ignoring host-wakeup irq %d, runtime PM off (w3_no_irq)\n",
++			 dev->irq);
++		dev->irq = 0;
++	}
++
++	dev_info(dev->dev, "GPIOs: shutdown %s, device-wakeup %s, reset %s; irq %d\n",
++		 dev->shutdown ? "yes" : "no", dev->device_wakeup ? "yes" : "no",
++		 dev->reset ? "yes" : "no", dev->irq);
+ 	return 0;
+ }
+ 
+@@ -1211,6 +1251,19 @@
+ 		dev_warn(dev->dev, "Unexpected ACPI gpio_int_idx: %d\n",
+ 			 dev->gpio_int_idx);
+ 
++	dev_info(dev->dev, "ACPI: irq %d, gpio_int_idx %d, %d GPIOs, init speed %u, oper speed %u\n",
++		 dev->irq, dev->gpio_int_idx, dev->gpio_count, dev->init_speed, dev->oper_speed);
++	if (w3_gpios && !dev->irq && dev->gpio_int_idx == 0 &&
++	    dev->gpio_count == 4) {
++		gpio_mapping = acpi_bcm_w3_gpios;
++		dev_info(dev->dev, "using the 4-GPIO mapping (w3_gpios)\n");
++	}
++	if (w3_oper_speed) {
++		dev_info(dev->dev, "operating speed %u -> %u (w3_oper_speed)\n",
++			 dev->oper_speed, w3_oper_speed);
++		dev->oper_speed = w3_oper_speed;
++	}
++
+ 	/* Warn if our expectations are not met. */
+ 	if (dev->gpio_count != (dev->irq ? 2 : 3))
+ 		dev_warn(dev->dev, "Unexpected number of ACPI GPIOs: %d\n",

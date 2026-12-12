@@ -1,10 +1,10 @@
 # Linux on the Acer Iconia W3-810 (Atom Z2760 "Clover Trail")
 
-Run a current 32-bit Debian Linux, with touch and Wi-Fi, on the Acer Iconia W3-810 (model ZEIV4), an 8.1" Windows 8 tablet from 2013.
+Run a current 32-bit Debian Linux, with touch, Wi-Fi and Bluetooth, on the Acer Iconia W3-810 (model ZEIV4), an 8.1" Windows 8 tablet from 2013.
 It runs entirely from a USB stick on the tablet's micro-USB OTG port, so Windows on the internal storage stays as it is.
 
 The kernel side stands on the [HP ElitePad 900 Linux project](https://github.com/servidorjarvis1-svg/elitepad-900-linux), which did the hard bring-up work for the same chip (Atom Z2760).
-This repository adds what the W3-810 needed on top of that: the boot chain for its 32-bit UEFI, a root filesystem, and a fix for its **Broadcom BCM4330** Wi-Fi.
+This repository adds what the W3-810 needed on top of that: the boot chain for its 32-bit UEFI, a root filesystem, a fix for its **Broadcom BCM4330** Wi-Fi, and a driver for the Clover Trail UART that carries its Bluetooth.
 The ElitePad uses an Atheros chip instead.
 
 ## Status
@@ -17,11 +17,12 @@ The ElitePad uses an Atheros chip instead.
 | Touchscreen | ✅ | ElitePad patches 0004-0005 (GPIO `INT33B2`, I2C `INT33B1`) |
 | Internal eMMC (64 GB) | ✅ visible | read-only use so far (Windows partitions are read for the Wi-Fi settings file) |
 | **Wi-Fi (Broadcom BCM4330, SDIO 02d0:4330)** | ✅ scans and connects (WPA2) | **this repo's patch 0102**; Debian firmware 5.90.195.114 + the tablet's own Wi-Fi settings file copied from the Windows driver ([details](docs/wifi-bcm4330.md)). Wi-Fi Direct (p2p) is not available |
+| **Bluetooth (BCM4330, ACPI `BCM2E12` on UART `INT33BC`)** | ✅ pairs and works (tested with a mouse) | **this repo's patches 0200** (new Cloverview UART driver) **and 0201** (hci_bcm GPIO options); patch file taken from the Windows driver as its INF names it ([details](docs/bluetooth-bcm4330.md)). No Bluetooth audio yet |
 | Desktop | ✅ | Xfce on X11 (software rendering), Onboard on-screen keyboard |
 | Battery level | ❌ | battery is read over I2C in a way Linux does not support (`AE_BAD_PARAMETER for GenericSerialBus`); xfce4-power-manager removed because it crashed on it |
 | Suspend | ❌ | the chip cannot resume; sleep is masked |
 | GPU (PowerVR SGX545) | ❌ not attempted | the ElitePad project has a working open stack; see [known issues](docs/known-issues.md) |
-| Sound, cameras, Bluetooth | ❌ not attempted | |
+| Sound, cameras | ❌ not attempted | |
 
 ## Quick start
 
@@ -43,9 +44,14 @@ You need a Linux PC with internet (tested on Ubuntu 24.04 x86-64), an 8 GB+ USB 
    ```
    bash scripts/update-w3-wifi-debug.sh /dev/sdX
    ```
-5. **On the tablet**: F2 at the Acer logo → *Security*: set a supervisor password → *Boot*: Secure Boot **disabled**. Then boot the stick with F12.
+5. **Add Bluetooth**: the UART driver and hci_bcm options (patches 0200/0201), bluez + blueman, and the Bluetooth helper:
+   ```
+   bash scripts/update-w3-bluetooth.sh /dev/sdX
+   ```
+6. **On the tablet**: F2 at the Acer logo → *Security*: set a supervisor password → *Boot*: Secure Boot **disabled**. Then boot the stick with F12.
    - On the **first** normal boot, the helper copies the Wi-Fi settings file from Windows and reboots once.
    - Optionally boot **"W3 Linux, Wi-Fi DIAGNOSTIC"** once. It tries the fix, saves a full report plus ACPI tables to the stick, and stores the working driver options.
+   - Bluetooth comes up about a minute after boot (blue icon in the panel). Its report is `w3bt.txt` on the stick.
    - Log in as `w3`, password `w3810`, and change it with `passwd`.
 
 The scripts are re-runnable. Each one checks its own work: checksums, patch markers in the built module, and files read back from the stick.
@@ -53,11 +59,13 @@ The scripts are re-runnable. Each one checks its own work: checksums, patch mark
 ## Repository layout
 
 ```
-scripts/   get-bootia32.sh, make-w3-linux-usb.sh, update-w3-wifi.sh, update-w3-wifi-debug.sh
-patches/   0100, 0101 (Wi-Fi diagnostics), 0102 (the Wi-Fi fix) for drivers/net/wireless/broadcom/brcm80211/brcmfmac
+scripts/   get-bootia32.sh, make-w3-linux-usb.sh, update-w3-wifi.sh, update-w3-wifi-debug.sh, update-w3-bluetooth.sh
+patches/   0100, 0101 (Wi-Fi diagnostics), 0102 (the Wi-Fi fix) for brcmfmac;
+           0200 (Cloverview UART driver, drivers/tty/serial/8250), 0201 (hci_bcm options, drivers/bluetooth)
 wifi/      w3-wifi-nvram helper + systemd unit (settings file from Windows, reports, diagnostic runs)
+bluetooth/ w3-bt-setup helper + systemd unit + modprobe config (patch file from Windows, bring-up, report)
 boot/      grub.cfg.example (the menu on a working stick)
-docs/      wifi-bcm4330.md, hardware.md, boot-history.md, bootloader.md, known-issues.md, evidence/
+docs/      wifi-bcm4330.md, bluetooth-bcm4330.md, hardware.md, boot-history.md, bootloader.md, known-issues.md, evidence/
 ```
 
 ## The Wi-Fi fix in one paragraph
@@ -67,6 +75,13 @@ Byte-mode transfers, and block-mode transfers that start on a block boundary, wo
 brcmfmac writes the chip's settings file (nvram) at `ramsize - len`, which is never block-aligned, so the firmware download always failed right after a verified firmware upload.
 Patch 0102 makes brcmfmac send the unaligned head of such transfers in byte mode, so every block-mode part starts aligned (`brcmfmac.w3align=1`, the default).
 The full investigation, with the SDIO command traces that pin it down, is in [docs/wifi-bcm4330.md](docs/wifi-bcm4330.md).
+
+## Bluetooth in one paragraph
+
+The Bluetooth half of the BCM4330 sits on the SoC's high-speed UART, which ACPI calls `INT33BC`. No Linux driver binds that ID, so serdev never saw the Bluetooth device.
+Patch 0200 adds `8250_clv`, an ACPI driver for that UART, reusing the Penwell code in `8250_mid` (same register block and fractional baud clock).
+`hci_bcm` then binds `BCM2E12`. Patch 0201 adds options to map this tablet's four GPIOs (host wake plus three outputs, which the Windows INF names `BT_WAKE`, `BT_RST_N` and `BT_SHUTDOWN_N`).
+The helper copies the patch file that the Windows INF names. Details: [docs/bluetooth-bcm4330.md](docs/bluetooth-bcm4330.md).
 
 ## Credits and sources
 
@@ -78,6 +93,8 @@ This project would not exist without:
   - the lab notes on Clover Trail drivers and EFI framebuffer debugging, which shaped every diagnosis step here
 - **[The1TrueJoe/powervr_sgx](https://github.com/The1TrueJoe/powervr_sgx)**: an open driver stack for the PowerVR SGX545, referenced by the ElitePad project. It is the path to GPU acceleration on this chip.
 - **The Linux kernel and the brcmfmac driver**, part of the kernel's [brcm80211](https://wireless.docs.kernel.org/en/latest/en/users/drivers/brcm80211.html) code. Its built-in debug code (`CONFIG_BRCMDBG`, firmware read-back verification) and the MMC core's dynamic-debug trace made the root cause visible.
+- **The kernel's serial and Bluetooth code**: `8250_mid` (Intel MID/Penwell UART, Heikki Krogerus and Intel), on which `8250_clv` is based, and the serdev bus and `hci_bcm`/`btbcm` drivers, whose ACPI GPIO handling and BCM4330B1 support made Bluetooth a small patch rather than a new driver.
+- **[BlueZ](http://www.bluez.org/)** and **[Blueman](https://github.com/blueman-project/blueman)**: the Bluetooth stack and the pairing UI on the stick.
 - **[Debian](https://www.debian.org/)**: Debian 12 "bookworm" i386, `debootstrap`, and the `firmware-brcm80211` package. That package ships `brcmfmac4330-sdio.bin` from [linux-firmware](https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git).
 - **[Mageia](https://www.mageia.org/)**: its 32-bit live image carries the GRUB 2.12 `bootia32.efi` that this tablet's firmware starts. The [Mageia wiki's Linx-7 32-bit EFI guide](https://wiki.mageia.org/en/Linx-7_tablet_dual_boot) pointed to it.
 - **[franga2000's "Ubuntu on Acer Aspire Switch 10"](https://gist.github.com/franga2000/2154d09f864894b8fe84)**: notes for a related Acer tablet that also has 32-bit UEFI. They cover the `bootia32.efi` approach and the Acer BIOS steps (supervisor password, then Secure Boot off), which apply to the W3-810 too.
@@ -91,4 +108,4 @@ This project would not exist without:
 
 - Scripts, the helper, and the docs: MIT (see `LICENSE`).
 - Kernel patches in `patches/`: GPL-2.0-only, the same as the Linux kernel they modify.
-- The ElitePad patches and config are downloaded from their repository at build time and are not redistributed here. Firmware and the tablet's Wi-Fi settings file are not redistributed either: the scripts fetch the firmware from Debian and copy the settings file from the tablet's own Windows installation.
+- The ElitePad patches and config are downloaded from their repository at build time and are not redistributed here. Firmware, the tablet's Wi-Fi settings file and the Bluetooth patch file are not redistributed either: the scripts fetch the Wi-Fi firmware from Debian and copy the settings file and the Bluetooth patch file from the tablet's own Windows installation.
