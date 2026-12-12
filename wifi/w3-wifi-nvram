@@ -1,0 +1,183 @@
+#!/bin/sh
+# W3-810 BCM4330 Wi-Fi helper (v4).
+#
+# Normal boots:
+#   1. If the Wi-Fi settings file is missing, copy this tablet's one (bcm94330*.txt) from the Windows
+#      driver store, read-only, and reboot once so the chip starts cleanly with it.
+#   2. Write a short Wi-Fi report to /boot/efi/w3wifi.txt.
+#
+# Diagnostic boot (kernel command line has "w3wifidiag" and modprobe.blacklist=brcmfmac):
+#   A. Collect: ACPI tables, the Windows Broadcom driver's .inf/firmware/settings, ACPI power state of the
+#      Wi-Fi chip and its SDIO host, GPIOs, interrupts, SDIO host settings  -> /boot/efi/w3diag/
+#   B. Try, in order, until a Wi-Fi interface appears (power-cycling the SDIO host between attempts):
+#        1. Linux firmware, aligned SDIO block transfers (w3align=1), with RAM write tests (w3diag=3)
+#        2. Linux firmware, SDIO byte mode only (w3align=2)
+#        3. Broadcom's Windows firmware (4330b2rtecdc.bin), w3align=1
+#      Each attempt's kernel log -> /boot/efi/w3diag/attemptN.txt; summary -> /boot/efi/w3wifi-debug.txt
+#   C. On success: record the working options in /etc/modprobe.d/w3-brcmfmac.conf, list Wi-Fi networks.
+DST=/lib/firmware/brcm/brcmfmac4330-sdio.txt
+HOST=INT33BB:02                       # ACPI SDIO host the BCM4330 sits on
+DRV=/sys/bus/platform/drivers/sdhci_acpi
+
+wifi_if() { ls /sys/class/net 2>/dev/null | grep -E '^wl' | head -1; }
+
+unload_brcm() {
+	modprobe -r brcmfmac_wcc brcmfmac_cyw brcmfmac_bca 2>/dev/null
+	modprobe -r brcmfmac brcmutil 2>/dev/null
+}
+
+if grep -qw w3wifidiag /proc/cmdline; then
+	OUT=/boot/efi/w3diag
+	D=/boot/efi/w3wifi-debug.txt
+	DBG=/sys/kernel/debug
+	rm -rf $OUT; mkdir -p $OUT/acpi $OUT/windows
+	mountpoint -q $DBG || mount -t debugfs none $DBG
+	say() { echo "$*" >> $D; echo "W3DIAG: $*" > /dev/kmsg; }
+
+	# ---------------- A. collect ----------------
+	{
+		echo "== $(date) w3-wifi-nvram v4 DIAGNOSTIC"
+		cat /proc/cmdline; uname -r
+		echo "-- brcmfmac module: $(modinfo -F filename brcmfmac)"
+		echo "-- brcmfmac W3 options: $(modinfo -F parm brcmfmac | grep -E '^w3' | tr '\n' ';')"
+		echo "-- loaded before test:"; grep -E '^brcm' /proc/modules || echo "(none, as intended)"
+		echo "-- firmware files:"; ls -l /lib/firmware/brcm/brcmfmac4330* 2>&1
+		sha256sum /lib/firmware/brcm/brcmfmac4330-sdio.bin $DST 2>&1
+		echo "-- DMI: $(cat /sys/class/dmi/id/sys_vendor) / $(cat /sys/class/dmi/id/product_name) / BIOS $(cat /sys/class/dmi/id/bios_version) $(cat /sys/class/dmi/id/bios_date)"
+		H=$(ls /sys/bus/platform/devices/$HOST/mmc_host 2>/dev/null | head -1)
+		echo "-- SDIO host $HOST is ${H:-unknown}"
+		for h in mmc0 ${H:-mmc2}; do
+			for f in ios caps caps2 clock; do echo "-- $h/$f:"; cat $DBG/$h/$f 2>&1; done
+		done
+		echo "-- SDIO card:"; grep -H . /sys/bus/mmc/devices/${H:-mmc2}:0001/* 2>/dev/null | grep -v uevent
+		grep -H . /sys/bus/sdio/devices/*/vendor /sys/bus/sdio/devices/*/device 2>/dev/null
+		echo "-- ACPI devices for the SDIO host and the Wi-Fi chip:"
+		for a in /sys/bus/acpi/devices/*; do
+			p=$(cat $a/path 2>/dev/null)
+			case "$p" in *SDC*|*BRCM*|*WLAN*|*WIFI*)
+				echo "[$(basename $a)] path=$p hid=$(cat $a/hid 2>/dev/null) status=$(cat $a/status 2>/dev/null)" \
+				     "power_state=$(cat $a/power_state 2>/dev/null) real_power_state=$(cat $a/real_power_state 2>/dev/null)" \
+				     "physical=$(for n in $a/physical_node*; do [ -e $n ] && basename $(readlink $n); done | tr '\n' ' ')"
+				;;
+			esac
+		done
+		echo "-- runtime PM of the SDIO host:"; grep -H . /sys/bus/platform/devices/$HOST/power/runtime_status /sys/bus/platform/devices/$HOST/power/control 2>&1
+		echo "-- GPIO:"; cat $DBG/gpio 2>&1
+		echo "-- interrupts (before):"; cat /proc/interrupts
+	} > $D 2>&1
+
+	for t in /sys/firmware/acpi/tables/*; do [ -f "$t" ] && cat "$t" > "$OUT/acpi/$(basename $t).dat" 2>/dev/null; done
+	for t in /sys/firmware/acpi/tables/dynamic/*; do [ -f "$t" ] && cat "$t" > "$OUT/acpi/dynamic-$(basename $t).dat" 2>/dev/null; done
+	M=/run/w3win; mkdir -p $M
+	for p in /dev/mmcblk0p*; do
+		mount -t ntfs3 -o ro "$p" $M 2>/dev/null || continue
+		for d in "$M"/Windows/System32/DriverStore/FileRepository/bcm*; do
+			[ -d "$d" ] || continue
+			n=$(basename "$d")
+			mkdir -p "$OUT/windows/$n"
+			cp "$d"/*.inf "$d"/*.txt "$d"/4330*.bin "$OUT/windows/$n/" 2>/dev/null
+			ls -l "$d" > "$OUT/windows/$n/listing.txt"
+		done
+		w=$(find "$M/Windows/System32/DriverStore/FileRepository" -maxdepth 2 -type f -iname '4330b2rtecdc.bin' 2>/dev/null | head -1)
+		if [ -n "$w" ]; then
+			mkdir -p /lib/firmware/w3win
+			cp "$w" /lib/firmware/w3win/brcmfmac4330-sdio.bin
+			cp $DST /lib/firmware/w3win/brcmfmac4330-sdio.txt
+		fi
+		umount $M
+	done
+	{ echo "-- collected files:"; find $OUT -type f -exec ls -l {} \; ; } >> $D 2>&1
+	dmesg > $OUT/boot-before-attempts.txt 2>&1
+	sync
+
+	# ---------------- B. attempts ----------------
+	echo 'file drivers/mmc/core/core.c +p' > $DBG/dynamic_debug/control
+	ok=""; okopts=""
+	for a in "1|debug=0x00120006 w3diag=3 w3align=1" \
+	         "2|debug=0x00120006 w3diag=1 w3align=2" \
+	         "3|debug=0x00120006 w3diag=1 w3align=1 alternative_fw_path=w3win"; do
+		n=${a%%|*}; opts=${a#*|}
+		if [ "$n" -eq 3 ] && [ ! -s /lib/firmware/w3win/brcmfmac4330-sdio.bin ]; then
+			say "attempt 3 skipped: Windows firmware not found"; continue
+		fi
+		if [ "$n" -gt 1 ]; then
+			say "power-cycling SDIO host $HOST before attempt $n"
+			unload_brcm
+			echo $HOST > $DRV/unbind 2>>$D; sleep 3
+			echo $HOST > $DRV/bind 2>>$D; sleep 5
+			say "after host rebind: sdio devices: $(ls /sys/bus/sdio/devices 2>/dev/null | tr '\n' ' ')"
+		fi
+		dmesg -c > /dev/null 2>&1 || true
+		say "attempt $n: modprobe brcmfmac $opts"
+		modprobe brcmfmac $opts >> $D 2>&1
+		i=0; while [ $i -lt 40 ] && [ -z "$(wifi_if)" ]; do sleep 1; i=$((i + 1)); done
+		sleep 5
+		dmesg > $OUT/attempt$n.txt 2>&1
+		{
+			echo "== attempt $n ($opts): wifi interface: $(wifi_if)"
+			grep -E 'W3DIAG|brcmf_|error|failed|Firmware: BCM|wl0:|membytes|nvram|timeout|-110|-84|-16' $OUT/attempt$n.txt | grep -vE 'read 2048|ramrw (read|write) [0-9]+ bytes at offset|_Enter|Enter$' | head -80
+		} >> $D 2>&1
+		if [ -n "$(wifi_if)" ]; then ok=$n; okopts=$opts; break; fi
+	done
+	echo 'file drivers/mmc/core/core.c -p' > $DBG/dynamic_debug/control
+
+	# ---------------- C. result ----------------
+	if [ -n "$ok" ]; then
+		W=$(wifi_if)
+		keep=$(echo " $okopts " | sed 's/ debug=[^ ]*//; s/ w3diag=[^ ]*//; s/^ *//; s/ *$//')
+		echo "options brcmfmac $keep" > /etc/modprobe.d/w3-brcmfmac.conf
+		{
+			echo "== SUCCESS on attempt $ok: interface $W; saved /etc/modprobe.d/w3-brcmfmac.conf: $(cat /etc/modprobe.d/w3-brcmfmac.conf)"
+			grep -m3 -E 'Firmware: |wl0:' $OUT/attempt$ok.txt
+			ip link set $W up 2>&1; sleep 6
+			echo "-- networks seen (iw):"; iw dev $W scan 2>&1 | grep -E 'SSID:|signal:' | head -40
+			echo "-- NetworkManager:"; nmcli -t device 2>&1; nmcli -f SSID,SIGNAL,SECURITY dev wifi list 2>&1 | head -30
+		} >> $D 2>&1
+	else
+		echo "== all attempts failed" >> $D
+	fi
+	{
+		echo "-- interrupts (after):"; cat /proc/interrupts
+		echo "-- interfaces:"; ip -br link
+		echo "-- modules:"; grep -E '^brcm|^cfg80211' /proc/modules
+	} >> $D 2>&1
+	sync
+	exit 0
+fi
+
+REP=/boot/efi/w3wifi.txt
+exec >"$REP" 2>&1
+echo "== $(date) w3-wifi-nvram v4"
+cat /proc/cmdline
+
+if [ ! -s "$DST" ]; then
+	M=/run/w3win; mkdir -p $M
+	for p in /dev/mmcblk0p*; do
+		mount -t ntfs3 -o ro "$p" $M 2>/dev/null || continue
+		f=$(find "$M/Windows/System32/drivers" "$M/Windows/System32/DriverStore/FileRepository" -maxdepth 2 -type f -iname 'bcm94330*.txt' 2>/dev/null | head -1)
+		if [ -n "$f" ]; then
+			mkdir -p /lib/firmware/brcm
+			tr -d '\r' < "$f" > "$DST"
+			echo "copied: $f -> $DST"
+		fi
+		umount $M
+		[ -s "$DST" ] && break
+	done
+	if [ -s "$DST" ]; then
+		echo "settings file installed; rebooting once so the Wi-Fi chip starts cleanly"
+		sync
+		systemctl --no-block reboot
+		exit 0
+	fi
+	echo "no bcm94330*.txt settings file found in the Windows driver store"
+fi
+
+sleep 25
+echo "-- brcmfmac options: $(cat /etc/modprobe.d/w3-brcmfmac.conf 2>/dev/null); w3align=$(cat /sys/module/brcmfmac/parameters/w3align 2>/dev/null)"
+echo "-- firmware:"; ls -l /lib/firmware/brcm/brcmfmac4330* 2>&1
+echo "-- interfaces:"; ip -br link
+echo "-- rfkill:"; rfkill list 2>&1
+echo "-- NetworkManager:"; nmcli -t device 2>&1
+echo "-- SDIO / Wi-Fi kernel messages:"
+dmesg | grep -iE 'brcm|mmc2|sdio|sdhci|cfg80211|wlan' | tail -60
+sync

@@ -1,0 +1,42 @@
+# Acer Iconia W3-810: Debian 12 i386 + ElitePad-patched kernel 6.12.117-elitepad
+insmod all_video
+insmod part_gpt
+insmod fat
+search --no-floppy --set=root --file /w3/bzImage
+set gfxpayload=keep
+export gfxpayload
+set default=0
+set timeout=10
+
+menuentry "W3 Linux (desktop)" {
+  set gfxpayload=keep
+  linux /w3/bzImage root=PARTUUID=ac5a5d18-03e7-4a5e-89db-55630ca0af61 rootfstype=ext4 rootwait rw console=tty0 noefi idle=poll button.lid_init_state=open loglevel=4
+}
+menuentry "W3 Linux, Wi-Fi DIAGNOSTIC (saves w3wifi-debug.txt)" {
+  set gfxpayload=keep
+  linux /w3/bzImage root=PARTUUID=ac5a5d18-03e7-4a5e-89db-55630ca0af61 rootfstype=ext4 rootwait rw console=tty0 noefi idle=poll button.lid_init_state=open loglevel=4 modprobe.blacklist=brcmfmac log_buf_len=16M w3wifidiag
+}
+menuentry "W3 Linux, Wi-Fi test: slower SDIO transfers (no ADMA)" {
+  set gfxpayload=keep
+  linux /w3/bzImage root=PARTUUID=ac5a5d18-03e7-4a5e-89db-55630ca0af61 rootfstype=ext4 rootwait rw console=tty0 noefi idle=poll button.lid_init_state=open loglevel=4 sdhci.debug_quirks=0x40
+}
+menuentry "W3 Linux, show all boot messages" {
+  set gfxpayload=keep
+  linux /w3/bzImage root=PARTUUID=ac5a5d18-03e7-4a5e-89db-55630ca0af61 rootfstype=ext4 rootwait rw console=tty0 noefi idle=poll button.lid_init_state=open loglevel=7 systemd.show_status=1
+}
+menuentry "W3 Linux + safe options (one CPU, no HPET, 1.5 GB)" {
+  set gfxpayload=keep
+  linux /w3/bzImage root=PARTUUID=ac5a5d18-03e7-4a5e-89db-55630ca0af61 rootfstype=ext4 rootwait rw console=tty0 noefi idle=poll button.lid_init_state=open loglevel=7 nosmp hpet=disable nokaslr mem=1536M
+}
+menuentry "W3 Linux, handover loader" {
+  set gfxpayload=keep
+  linuxefi /w3/bzImage root=PARTUUID=ac5a5d18-03e7-4a5e-89db-55630ca0af61 rootfstype=ext4 rootwait rw console=tty0 noefi idle=poll button.lid_init_state=open loglevel=7
+}
+menuentry "W3 Linux, text console only (no desktop)" {
+  set gfxpayload=keep
+  linux /w3/bzImage root=PARTUUID=ac5a5d18-03e7-4a5e-89db-55630ca0af61 rootfstype=ext4 rootwait rw console=tty0 noefi idle=poll button.lid_init_state=open loglevel=7 systemd.unit=multi-user.target
+}
+menuentry "W3 Linux, rescue shell" {
+  set gfxpayload=keep
+  linux /w3/bzImage root=PARTUUID=ac5a5d18-03e7-4a5e-89db-55630ca0af61 rootfstype=ext4 rootwait rw console=tty0 noefi idle=poll button.lid_init_state=open loglevel=7 init=/bin/bash
+}

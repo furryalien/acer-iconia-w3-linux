@@ -1,0 +1,131 @@
+Subject: [PATCH 0100] brcmfmac: W3-810 diagnostic - SOCRAM bank and PMU state before nvram download
+SPDX-License-Identifier: GPL-2.0-only
+
+Diagnostic only (module option brcmfmac.w3diag=1|2). Logs PMU resource state, SOCRAM
+coreinfo/standbyctrl/pwrctl and per-bank bankinfo/bankpda just before the nvram write,
+optionally clears bank power-down (w3diag=2), and probe-reads RAM around 0x40000.
+Result on the W3-810: all PMU resources up, no power-down array, top RAM readable.
+Applies to Linux 6.12.117: drivers/net/wireless/broadcom/brcm80211/brcmfmac/sdio.c
+---
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/sdio.c	2026-12-12 17:38:50.559449426 +0000
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/sdio.c	2026-12-12 17:39:16.664801126 +0000
+@@ -3364,6 +3364,106 @@
+ 	return err;
+ }
+ 
++/*
++ * W3-810 diagnostic (local, not upstream): log the SOCRAM bank and PMU state just
++ * before the nvram write, optionally clear SOCRAM bank power-down, and probe the
++ * RAM words on either side of the 0x40000 boundary.
++ *   brcmfmac.w3diag=1  log only
++ *   brcmfmac.w3diag=2  log, clear any bank power-down bits, log again
++ */
++static int brcmf_w3diag;
++module_param_named(w3diag, brcmf_w3diag, int, 0644);
++MODULE_PARM_DESC(w3diag, "W3-810: 1=log SOCRAM/PMU state before nvram, 2=also clear bank power-down");
++
++#define W3_SOCRAM_COREINFO	0x000
++#define W3_SOCRAM_BANKIDX	0x010
++#define W3_SOCRAM_STANDBYCTRL	0x014
++#define W3_SOCRAM_BANKINFO	0x040
++#define W3_SOCRAM_BANKPDA	0x044
++#define W3_SOCRAM_PWRCTL	0x1e8
++
++static u32 brcmf_w3_rd(struct brcmf_sdio_dev *sdiod, u32 addr, int *errs)
++{
++	int err = 0;
++	u32 v = brcmf_sdiod_readl(sdiod, addr, &err);
++
++	if (err) {
++		(*errs)++;
++		brcmf_err("W3DIAG read 0x%08x failed: %d\n", addr, err);
++	}
++	return v;
++}
++
++static void brcmf_sdio_w3diag_state(struct brcmf_sdio *bus, const char *when)
++{
++	struct brcmf_sdio_dev *sdiod = bus->sdiodev;
++	struct brcmf_core *mem = brcmf_chip_get_core(bus->ci, BCMA_CORE_INTERNAL_MEM);
++	struct brcmf_core *pmu = brcmf_chip_get_pmu(bus->ci);
++	u32 coreinfo, nb, i, info, pda;
++	int errs = 0, err;
++
++	if (!mem || !pmu) {
++		brcmf_err("W3DIAG %s: socram or pmu core not found\n", when);
++		return;
++	}
++	brcmf_err("W3DIAG %s: pmucontrol=%08x pmustatus=%08x res_state=%08x res_pending=%08x min_res_mask=%08x max_res_mask=%08x\n",
++		  when,
++		  brcmf_w3_rd(sdiod, CORE_CC_REG(pmu->base, pmucontrol), &errs),
++		  brcmf_w3_rd(sdiod, CORE_CC_REG(pmu->base, pmustatus), &errs),
++		  brcmf_w3_rd(sdiod, CORE_CC_REG(pmu->base, res_state), &errs),
++		  brcmf_w3_rd(sdiod, CORE_CC_REG(pmu->base, res_pending), &errs),
++		  brcmf_w3_rd(sdiod, CORE_CC_REG(pmu->base, min_res_mask), &errs),
++		  brcmf_w3_rd(sdiod, CORE_CC_REG(pmu->base, max_res_mask), &errs));
++
++	coreinfo = brcmf_w3_rd(sdiod, mem->base + W3_SOCRAM_COREINFO, &errs);
++	brcmf_err("W3DIAG %s: socram rev=%u base=%08x coreinfo=%08x standbyctrl=%08x pwrctl=%08x ramsize=0x%x\n",
++		  when, mem->rev, mem->base, coreinfo,
++		  brcmf_w3_rd(sdiod, mem->base + W3_SOCRAM_STANDBYCTRL, &errs),
++		  brcmf_w3_rd(sdiod, mem->base + W3_SOCRAM_PWRCTL, &errs),
++		  bus->ci->ramsize);
++
++	nb = (coreinfo & 0xf0) >> 4;
++	for (i = 0; i < nb && i < 16; i++) {
++		err = 0;
++		brcmf_sdiod_writel(sdiod, mem->base + W3_SOCRAM_BANKIDX, i, &err);
++		if (err) {
++			brcmf_err("W3DIAG %s: bankidx %u write failed: %d\n", when, i, err);
++			break;
++		}
++		info = brcmf_w3_rd(sdiod, mem->base + W3_SOCRAM_BANKINFO, &errs);
++		pda = brcmf_w3_rd(sdiod, mem->base + W3_SOCRAM_BANKPDA, &errs);
++		brcmf_err("W3DIAG %s: bank %u bankinfo=%08x (%u KB, retention %u) bankpda=%08x\n",
++			  when, i, info, ((info & 0x7f) + 1) * 8,
++			  !!(info & 0x00010000), pda);
++		if (brcmf_w3diag >= 2 && pda) {
++			err = 0;
++			brcmf_sdiod_writel(sdiod, mem->base + W3_SOCRAM_BANKPDA, 0, &err);
++			brcmf_err("W3DIAG %s: bank %u bankpda cleared (err %d), now %08x\n",
++				  when, i, err,
++				  brcmf_w3_rd(sdiod, mem->base + W3_SOCRAM_BANKPDA, &errs));
++		}
++	}
++	brcmf_err("W3DIAG %s: done, %d register read errors\n", when, errs);
++}
++
++static void brcmf_sdio_w3diag_probe(struct brcmf_sdio *bus)
++{
++	struct brcmf_sdio_dev *sdiod = bus->sdiodev;
++	static const u32 addrs[] = { 0x3fff0, 0x3fffc, 0x40000, 0x47ffc };
++	unsigned int i;
++	int err;
++	u32 v;
++
++	for (i = 0; i < ARRAY_SIZE(addrs); i++) {
++		err = 0;
++		v = brcmf_sdiod_readl(sdiod, bus->ci->rambase + addrs[i], &err);
++		brcmf_err("W3DIAG probe read RAM 0x%05x = %08x (err %d)\n",
++			  addrs[i], v, err);
++		if (err)
++			break;
++	}
++}
++
+ static int brcmf_sdio_download_nvram(struct brcmf_sdio *bus,
+ 				     void *vars, u32 varsz)
+ {
+@@ -3373,6 +3473,12 @@
+ 	brcmf_dbg(TRACE, "Enter\n");
+ 
+ 	address = bus->ci->ramsize - varsz + bus->ci->rambase;
++	if (brcmf_w3diag) {
++		brcmf_sdio_w3diag_state(bus, "before");
++		if (brcmf_w3diag >= 2)
++			brcmf_sdio_w3diag_state(bus, "after-clear");
++		brcmf_sdio_w3diag_probe(bus);
++	}
+ 	err = brcmf_sdiod_ramrw(bus->sdiodev, true, address, vars, varsz);
+ 	if (err)
+ 		brcmf_err("error %d on writing %d nvram bytes at 0x%08x\n",

@@ -1,0 +1,114 @@
+# Wi-Fi: Broadcom BCM4330 on the W3-810
+
+## Hardware
+
+| | |
+|---|---|
+| Chip | Broadcom BCM4330 rev 4 (B2), SDIO `02d0:4330`, functions 1 and 2 |
+| Module | AzureWave NH660 (from the Windows settings file header: `# Azurewave Release 2012/10/01 / NH660 bgn+BT+FM`) |
+| SDIO host | ACPI `INT33BB` UID 2 (`\_SB.SDC1`, Wi-Fi child `\_SB.SDC1.BRCM`), mmc2, 1.8 V only, 50 MHz, 4-bit, SD high-speed |
+| Chip RAM | 288 KB (`0x48000`) in three SOCRAM banks: 128 KB, 112 KB and 48 KB (SOCRAM core rev 13); chipcommon rev 39, PMU rev 12 |
+| Linux driver | `brcmfmac` (SDIO), firmware `brcm/brcmfmac4330-sdio.bin` from Debian `firmware-brcm80211` |
+| Settings (nvram) | `bcm94330fcbga_EVT5.txt` from the Windows driver `bcmdhd63.inf`; copied at first boot to `/lib/firmware/brcm/brcmfmac4330-sdio.txt` |
+| Windows driver folder | `Windows\System32\DriverStore\FileRepository\bcmdhd63.inf_x86_*`, which also holds Broadcom's Windows firmware `4330b2rtecdc.bin` |
+
+The ElitePad 900 has an Atheros AR6004 on the same SDIO host type, so its kernel config only enables `ath6kl`.
+On the W3-810, `scripts/update-w3-wifi.sh` adds `CONFIG_BRCMFMAC=m` and `CONFIG_BRCMFMAC_SDIO=y`.
+ElitePad patch 0006 (power the 1.8 V-only SDIO host at 1.8 V, but advertise 3.3 V to the card) is what makes the BCM4330 enumerate at all.
+
+## Symptom
+
+```
+brcmfmac: brcmf_fw_alloc_request: using brcm/brcmfmac4330-sdio for chip BCM4330/4
+brcmfmac: brcmf_sdiod_ramrw: membytes transfer failed
+brcmfmac: brcmf_sdio_download_nvram: error -110 on writing 708 nvram bytes at 0x00047d3c
+brcmfmac: brcmf_sdio_download_firmware: dongle nvram file download failed
+brcmfmac: brcmf_sdio_htclk: Failed access turning clock off: -16
+brcmfmac: brcmf_sdio_htclk: HT Avail request error: -16
+```
+
+## Investigation, in order
+
+Each step changed one thing and was measured on the tablet.
+
+1. **Settings file missing at first probe.** This was fixed by copying it from Windows before the driver loads.
+   Reloading the driver afterwards does **not** power-cycle the chip, so the helper reboots once after copying the file instead.
+   Result: same `-110`.
+2. **SDIO ADMA off** (`sdhci.debug_quirks=0x40`, plain DMA). Result: same `-110`, so ADMA is not the cause.
+3. **Debug build** (`CONFIG_BRCMDBG` plus `-DDEBUG` for brcmfmac only), with an MMC core command trace through dynamic debug (`file drivers/mmc/core/core.c +p`). Results:
+   - HT clock: turned on cleanly.
+   - Firmware (223,581 bytes, `0x0`-`0x36d5d`): written **and read back with no mismatch** by `brcmf_sdio_verifymemory`. The SDIO link works at 50 MHz, 4-bit.
+   - Window `0x40000`: set by three CMD52s, all OK.
+   - The nvram write is one CMD53 (`arg 9dfa780b`: write, function 1, block mode, incrementing address `0xfd3c`, 11 blocks of 64). The command is accepted (`resp 0`), but the data phase never completes: after 1.3 s, `0 bytes transferred: -110`. After that, every access fails with `-16`.
+4. **Patch 0100 (diagnostic): RAM bank power-down?** It logged the SOCRAM and PMU state before the nvram write:
+   - All PMU resources were up: `res_state = min_res_mask = max_res_mask = 0xfbf`.
+   - The three banks have no power-down array. `bankpda` does not exist on this core and reads fail with `-84`.
+   - Single-word reads at `0x3fff0`, `0x3fffc`, `0x40000` and `0x47ffc` all succeeded.
+
+   Ruled out: the top of RAM is powered and readable.
+5. **Patch 0101 (diagnostic): write tests, stopping at the first failure:**
+   - **T1**: 704 bytes at `0x37800` (SDIO address `0xf800`, block-aligned, 11 blocks). **Write OK, readback matches.**
+   - **T2**: 708 bytes at `0x37d3c`, in the same healthy bank as T1 but with the same SDIO address pattern as the nvram write (`0xfd3c`, 11 blocks + 4 bytes). **Hangs: `-110`.**
+
+   T1 and T2 are the same command (CMD53 write, function 1, block size 64, 11 blocks) except for the start address.
+   The raw trace is in [evidence/wifi-write-tests.txt](evidence/wifi-write-tests.txt).
+
+## Root cause
+
+On this tablet, an SDIO function-1 **block-mode CMD53 whose start address is not a multiple of the block size never completes**: it ends in a data timeout and wedges the chip.
+Byte-mode CMD53s at any address, and block-mode CMD53s at block-aligned addresses, work.
+
+brcmfmac places the nvram at `rambase + ramsize - nvram_len`. That address is almost never block-aligned, and for this nvram (708 bytes) it is `0x47d3c`, SDIO address `0xfd3c`.
+Everything before it (firmware upload and read-back) starts at window offset 0, which is block-aligned.
+Other BCM4330 boards on other SDIO hosts handle unaligned block transfers, which is why this has not been seen upstream.
+It is not known whether the hang comes from the Clover Trail SDIO host or from the chip's function-1 backplane access as this host drives it.
+The fix sidesteps the transfer pattern either way.
+
+## Fix: patch 0102
+
+`patches/0102-w3-brcmfmac-sdio-aligned-block-writes.patch` changes `brcmf_sdiod_ramrw()` in `bcmsdh.c`.
+Function-1 RAM transfers go through `brcmf_sdiod_ramxfer()`, which:
+- sends any unaligned head up to the next block boundary in byte mode
+- sends the aligned middle as whole blocks
+- sends the tail of a block or less in byte mode
+
+The total length is rounded to 32 bits, as the original code does.
+
+| Transfer | Before | With `w3align=1` |
+|---|---|---|
+| nvram, 708 bytes at `0xfd3c` | block `0xfd3c` × 11 (**hangs**), byte `0xfffc` × 4 | byte `0xfd3c` × 4, block `0xfd40` × 11 |
+| firmware chunk, 32 KB at `0x8000` | block × 511, block × 1 | unchanged |
+| verify read, 2 KB at `0xe800` | block × 32 | unchanged |
+
+Module option `brcmfmac.w3align`:
+- `1` (default): aligned block mode
+- `2`: byte mode only
+- `0`: original behaviour
+
+The split was simulated against a copy of the MMC core's byte/block decision (`sdio_io_rw_ext_helper`) for every transfer seen in the traces.
+Unpatched, the simulation reproduces the exact hanging command.
+
+## Result
+
+Wi-Fi works with patch 0102 on the tablet (first confirmed 2026-12-12), with Debian's `brcmfmac4330-sdio.bin` and the tablet's own `bcm94330fcbga_EVT5.txt`.
+The diagnostic boot records which attempt succeeded and the firmware version string in `w3wifi-debug.txt`, and saves the working options to `/etc/modprobe.d/w3-brcmfmac.conf`.
+
+## Running the diagnostics yourself
+
+Boot **"W3 Linux, Wi-Fi DIAGNOSTIC"** from the stick's menu. This entry sets `modprobe.blacklist=brcmfmac log_buf_len=16M w3wifidiag`, and the helper `wifi/w3-wifi-nvram` then:
+
+- Collects the tablet's ACPI tables, the Windows Broadcom driver's `.inf`, settings files and firmware (read-only), and the ACPI power state of `SDC1`/`BRCM`. It also collects GPIOs, interrupts and the SDIO host settings, into `w3diag/` on the stick's boot partition.
+- Loads brcmfmac with `debug=0x00120006` (TRACE, INFO, SDIO, FWCON) and the MMC command trace on. It tries, power-cycling the SDIO host between attempts:
+  1. `w3align=1` with the write tests (`w3diag=3`)
+  2. `w3align=2`
+  3. Broadcom's Windows firmware via `alternative_fw_path=w3win`
+- Stops at the first attempt that gives a `wl*` interface, saves the options to `/etc/modprobe.d/w3-brcmfmac.conf`, and lists the visible networks.
+
+The summary is `w3wifi-debug.txt`, and each attempt's full kernel log is `w3diag/attemptN.txt`.
+Normal boots write a short status to `w3wifi.txt`. On the tablet, these files are under `/boot/efi/` and readable with `sudo`.
+
+## Upstreaming
+
+Patch 0102 applies to all brcmfmac SDIO users when `w3align=1`. That is harmless for aligned transfers, but it adds two or three extra commands to unaligned ones.
+An upstream version would more likely be an MMC-host quirk for this SDIO host, or a brcmfmac SDIO setting enabled from DMI or ACPI matching.
+Patches 0100 and 0101 are diagnostics only.

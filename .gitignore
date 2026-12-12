@@ -1,0 +1,4 @@
+*.iso
+*.efi
+w3build/
+*.log

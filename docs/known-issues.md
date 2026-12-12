@@ -1,0 +1,11 @@
+# Known issues and next steps
+
+| Issue | Details | Possible way forward |
+|---|---|---|
+| No battery level | `\_SB.I2C2.BATC._BIX` reads over I2C through an ACPI GenericSerialBus region; Linux returns `AE_BAD_PARAMETER`. xfce4-power-manager crashed on it (`libupower-glib.so`) and was removed, which also removes brightness keys | an ACPI table override, or a small battery driver that talks to the fuel gauge over I2C directly |
+| No suspend | Clover Trail cannot resume from s2idle (ElitePad notes agree); sleep targets are masked and the lid is ignored | none known |
+| Software rendering only | PowerVR SGX545 | ElitePad's open SGX545 stack (kernel 7.x, Mesa from [The1TrueJoe/powervr_sgx](https://github.com/The1TrueJoe/powervr_sgx)); this would need a kernel 7.x build |
+| No sound | Realtek RT5640 + Intel SST DSP | in progress in the ElitePad project |
+| No cameras | ISP firmware not in linux-firmware | none known |
+| Runs from USB only | the internal eMMC still holds Windows | installing to eMMC is possible now that it is visible; not done |
+| Wi-Fi patch is local | patch 0102 changes all brcmfmac SDIO transfers that start unaligned | see the upstreaming notes in [wifi-bcm4330.md](wifi-bcm4330.md) |

@@ -1,0 +1,28 @@
+# Excerpt: hardware seen by the ElitePad-patched kernel on the W3-810 (SDIO IDs, storage)
+/sys/bus/sdio/devices/mmc2:0001:1/vendor:0x02d0
+/sys/bus/sdio/devices/mmc2:0001:2/vendor:0x02d0
+/sys/bus/sdio/devices/mmc2:0001:1/device:0x4330
+/sys/bus/sdio/devices/mmc2:0001:2/device:0x4330
+NAME         FSTYPE FSVER LABEL             UUID                                 FSAVAIL FSUSE% MOUNTPOINTS
+sda                                                                                             
+├─sda1       vfat   FAT32 W3BOOT            A215-648C                               240M     5% /boot/efi
+└─sda2       ext4   1.0   W3ROOT            bc5619bd-3f39-4ea6-aea7-528f45112d46    5.1G    20% /
+mmcblk0                                                                                         
+├─mmcblk0p1  ntfs         Recovery          58542F8C542F6BC6                                    
+├─mmcblk0p2  vfat   FAT32 ESP               C630-4C63                                           
+├─mmcblk0p3                                                                                     
+├─mmcblk0p4  ntfs         Acer              8E021CF7021CE64D                                    
+├─mmcblk0p5  ntfs                           284E25A54E256CAE                                    
+└─mmcblk0p6  ntfs         Push Button Reset 8AD43DB5D43DA47B                                    
+mmcblk0boot0                                                                                    
+mmcblk0boot1                                                                                    
+mmcblk0gp0                                                                                      
+
+sdhci-acpi INT33BB:02: 1.8V-only SDIO host: advertising 3.3V, powering at 1.8V
+mmc2: SDHCI controller on ACPI [INT33BB:02] using ADMA
+mmc0: SDHCI controller on ACPI [INT33BA:00] using ADMA
+mmc1: SDHCI controller on ACPI [INT33BB:00] using ADMA
+mmc2: new high speed SDIO card at address 0001
+mmc0: new high speed MMC card at address 0001
+mmcblk0: mmc0:0001 MCG8GA 58.2 GiB
+ mmcblk0: p1 p2 p3 p4 p5 p6

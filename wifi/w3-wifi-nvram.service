@@ -1,0 +1,12 @@
+[Unit]
+Description=W3-810 Wi-Fi settings file from Windows driver, Wi-Fi report, and diagnostic runs
+After=local-fs.target
+RequiresMountsFor=/boot/efi
+
+[Service]
+# exec (not oneshot): the desktop does not wait for the diagnostic run, which takes a few minutes
+Type=exec
+ExecStart=/usr/local/sbin/w3-wifi-nvram
+
+[Install]
+WantedBy=multi-user.target

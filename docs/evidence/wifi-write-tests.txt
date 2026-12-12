@@ -1,0 +1,49 @@
+# Excerpt: brcmfmac debug build + mmc core dynamic debug, W3-810, kernel 6.12.117-elitepad (patches 0100+0101, before the 0102 fix)
+# RAM bank / PMU state, RAM probe reads, then write tests T1 (aligned) and T2 (same pattern as the nvram write)
+
+brcmfmac: brcmf_chip_recognition found AXI chip: BCM4330/4
+brcmfmac: brcmf_chip_get_raminfo RAM: base=0x0 size=294912 (0x48000) sr=0 (0x0)
+brcmfmac: brcmf_chip_setup ccrev=39, pmurev=12, pmucaps=0x19583c0c
+brcmfmac: brcmf_sdio_drivestrengthinit SDIO: 4 mA (req=6 mA) drive strength selected, set to 0x00000001
+brcmfmac: brcmf_sdio_w3diag_state: W3DIAG before: pmucontrol=01774180 pmustatus=0000012a res_state=00000fbf res_pending=00000000 min_res_mask=00000fbf max_res_mask=00000fbf
+brcmfmac: brcmf_sdio_w3diag_state: W3DIAG before: socram rev=13 base=18004000 coreinfo=00051030 standbyctrl=20ffffff pwrctl=00000011 ramsize=0x48000
+brcmfmac: brcmf_sdio_w3diag_state: W3DIAG before: bank 0 bankinfo=00000c0f (128 KB, retention 0) bankpda=ffffffff
+brcmfmac: brcmf_sdio_w3diag_state: W3DIAG before: bank 0 bankpda cleared (err 0), now ffffffff
+brcmfmac: brcmf_sdio_w3diag_state: W3DIAG before: bank 1 bankinfo=00000c0d (112 KB, retention 0) bankpda=ffffffff
+brcmfmac: brcmf_sdio_w3diag_state: W3DIAG before: bank 1 bankpda cleared (err 0), now ffffffff
+brcmfmac: brcmf_sdio_w3diag_state: W3DIAG before: bank 2 bankinfo=00000c05 (48 KB, retention 0) bankpda=ffffffff
+brcmfmac: brcmf_sdio_w3diag_state: W3DIAG before: bank 2 bankpda cleared (err 0), now ffffffff
+brcmfmac: brcmf_sdio_w3diag_state: W3DIAG before: done, 6 register read errors
+brcmfmac: brcmf_sdio_w3diag_probe: W3DIAG probe read RAM 0x3fff0 = acd79be4 (err 0)
+brcmfmac: brcmf_sdio_w3diag_probe: W3DIAG probe read RAM 0x3fffc = b88b0ecc (err 0)
+brcmfmac: brcmf_sdio_w3diag_probe: W3DIAG probe read RAM 0x40000 = 4746b408 (err 0)
+brcmfmac: brcmf_sdio_w3diag_probe: W3DIAG probe read RAM 0x47ffc = 00800450 (err 0)
+
+# --- T1 and T2: identical CMD53 except the start address ---
+[    8.971104] mmc2: req done (CMD52): 0: 00001000 00000000 00000000 00000000
+[    8.971141] mmc2: starting CMD52 arg 92001603 flags 00000195
+[    8.971173] mmc2: req done (CMD52): 0: 00001003 00000000 00000000 00000000
+[    8.971205] mmc2: starting CMD52 arg 92001800 flags 00000195
+[    8.971237] mmc2: req done (CMD52): 0: 00001000 00000000 00000000 00000000
+[    8.971265] brcmfmac: brcmf_sdiod_ramrw write 704 bytes at offset 0x00007800 in window 0x00030000
+[    8.971281] mmc2: starting CMD53 arg 9df0000b flags 000001b5
+[    8.971289] mmc2:     blksz 64 blocks 11 flags 00000100 tsac 1000 ms nsac 0
+[    8.971360] mmc2: req done (CMD53): 0: 00001000 00000000 00000000 00000000
+[    8.971374] mmc2:     704 bytes transferred: 0
+[    8.971405] brcmfmac: brcmf_sdiod_ramrw read 704 bytes at offset 0x00007800 in window 0x00030000
+[    8.971419] mmc2: starting CMD53 arg 1df0000b flags 000001b5
+[    8.971427] mmc2:     blksz 64 blocks 11 flags 00000200 tsac 1000 ms nsac 0
+[    8.971494] mmc2: req done (CMD53): 0: 00001000 00000000 00000000 00000000
+[    8.971509] mmc2:     704 bytes transferred: 0
+[    8.971542] brcmfmac: brcmf_w3_wtest: W3DIAG wtest T1 bank1 aligned 11 blocks: 704 bytes at 0x37800 write ok, readback matches
+[    8.971558] brcmfmac: brcmf_sdiod_ramrw write 708 bytes at offset 0x00007d3c in window 0x00030000
+[    8.971570] mmc2: starting CMD53 arg 9dfa780b flags 000001b5
+[    8.971578] mmc2:     blksz 64 blocks 11 flags 00000100 tsac 1000 ms nsac 0
+[   10.315958] mmc2: req done (CMD53): 0: 00001000 00000000 00000000 00000000
+[   10.315988] mmc2:     0 bytes transferred: -110
+[   10.316022] brcmfmac: brcmf_sdiod_ramrw: membytes transfer failed
+[   10.316056] brcmfmac: brcmf_w3_wtest: W3DIAG wtest T2 bank1 same pattern as nvram: WRITE 708 bytes at 0x37d3c FAILED: -110
+[   10.316082] mmc2: starting CMD52 arg 92001400 flags 00000195
+[   10.939742] mmc2: req done (CMD52): -16: 00000000 00000000 00000000 00000000
+[   10.939779] brcmfmac: brcmf_sdio_download_nvram: error -16 on writing 708 nvram bytes at 0x00047d3c
+[   10.939800] brcmfmac: brcmf_sdio_download_firmware: dongle nvram file download failed

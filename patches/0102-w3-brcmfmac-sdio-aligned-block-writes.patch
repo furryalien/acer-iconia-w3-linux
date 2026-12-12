@@ -1,0 +1,99 @@
+Subject: [PATCH 0102] brcmfmac: start F1 block-mode RAM transfers on a block boundary
+SPDX-License-Identifier: GPL-2.0-only
+
+On the Acer Iconia W3-810 (Atom Z2760 SDIO host, BCM4330) an SDIO function-1
+block-mode CMD53 whose start address is not block-aligned never completes (data
+timeout, -110) and leaves the chip unresponsive; byte-mode transfers and aligned
+block-mode transfers work. brcmfmac writes the nvram at ramsize - len, so the
+firmware download always failed.
+
+Split backplane RAM transfers in brcmf_sdiod_ramrw(): unaligned head in byte mode,
+aligned whole blocks, tail in byte mode. Module option brcmfmac.w3align:
+1 = this behaviour (default), 2 = byte mode only, 0 = original.
+Applies to Linux 6.12.117: drivers/net/wireless/broadcom/brcm80211/brcmfmac/bcmsdh.c
+---
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/bcmsdh.c	2026-12-12 18:01:58.663669292 +0000
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/bcmsdh.c	2026-12-12 18:01:58.737434982 +0000
+@@ -660,6 +660,56 @@
+ 	return err;
+ }
+ 
++/*
++ * Acer Iconia W3-810 (Atom Z2760 "Clover Trail" SDIO host + BCM4330): an F1
++ * block-mode CMD53 whose start address is not on a block boundary never
++ * completes (data timeout, -110) and leaves the chip unresponsive, while
++ * byte-mode transfers and block-mode transfers that start on a block boundary
++ * work.  The nvram download (written at ramsize - len) always hits this.
++ * Split backplane RAM transfers so that any block-mode part starts on a block
++ * boundary; the unaligned head and the tail go in byte mode.
++ */
++static int brcmf_w3align = 1;
++module_param_named(w3align, brcmf_w3align, int, 0644);
++MODULE_PARM_DESC(w3align, "F1 RAM transfers: 1=block-mode parts start on a block boundary (default), 2=byte mode only, 0=unchanged");
++
++static int brcmf_sdiod_ramxfer(struct brcmf_sdio_dev *sdiodev, bool write,
++			       u32 sdaddr, u8 *buf, uint len)
++{
++	struct sdio_func *func = sdiodev->func1;
++	uint bs = func->cur_blksize ? func->cur_blksize : 64;
++	uint chunk, mis;
++	int err = 0;
++
++	/* same 32-bit rounding as brcmf_sdiod_skbuff_read/write */
++	len = (len + 3) & ~3u;
++	while (len && !err) {
++		mis = sdaddr % bs;
++		if (brcmf_w3align == 2 || len <= bs)
++			chunk = min_t(uint, len, bs);	/* byte mode */
++		else if (mis)
++			chunk = bs - mis;		/* byte mode, up to the boundary */
++		else
++			chunk = len - (len % bs);	/* aligned whole blocks */
++
++		if (write)
++			err = sdio_memcpy_toio(func, sdaddr, buf, chunk);
++		else
++			err = sdio_memcpy_fromio(func, buf, sdaddr, chunk);
++		if (err)
++			brcmf_err("%s %u bytes at sdio address 0x%05x failed: %d\n",
++				  write ? "write" : "read", chunk, sdaddr, err);
++		sdaddr += chunk;
++		buf += chunk;
++		len -= chunk;
++	}
++
++	if (err == -ENOMEDIUM)
++		brcmf_sdiod_change_state(sdiodev, BRCMF_SDIOD_NOMEDIUM);
++
++	return err;
++}
++
+ int
+ brcmf_sdiod_ramrw(struct brcmf_sdio_dev *sdiodev, bool write, u32 address,
+ 		  u8 *data, uint size)
+@@ -704,11 +754,21 @@
+ 
+ 		if (write) {
+ 			memcpy(pkt->data, data, dsize);
+-			err = brcmf_sdiod_skbuff_write(sdiodev, sdiodev->func1,
+-						       sdaddr, pkt);
++			if (brcmf_w3align)
++				err = brcmf_sdiod_ramxfer(sdiodev, true, sdaddr,
++							  pkt->data, dsize);
++			else
++				err = brcmf_sdiod_skbuff_write(sdiodev,
++							       sdiodev->func1,
++							       sdaddr, pkt);
+ 		} else {
+-			err = brcmf_sdiod_skbuff_read(sdiodev, sdiodev->func1,
+-						      sdaddr, pkt);
++			if (brcmf_w3align)
++				err = brcmf_sdiod_ramxfer(sdiodev, false, sdaddr,
++							  pkt->data, dsize);
++			else
++				err = brcmf_sdiod_skbuff_read(sdiodev,
++							      sdiodev->func1,
++							      sdaddr, pkt);
+ 		}
+ 
+ 		if (err) {
