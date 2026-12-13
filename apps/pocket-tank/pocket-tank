@@ -1,0 +1,9 @@
+#!/bin/sh
+# Pocket Tank on the Acer Iconia W3-810: full screen, a finger is the mouse.
+# The sim reads ../model/out and ../assets/sounds from its folder and saves in ~/.cache/pocket-tank/.
+# SDL's software renderer is the default here (no GPU driver); set SDL_RENDER_DRIVER=opengl to compare.
+export SDL_VIDEO_DRIVER="${SDL_VIDEO_DRIVER:-x11}"
+export SDL_RENDER_DRIVER="${SDL_RENDER_DRIVER:-software}"
+mkdir -p "$HOME/.cache/pocket-tank"
+cd /opt/pocket-tank/sim || exit 1
+exec ./pocket-tank --fullscreen "$@" >"$HOME/.cache/pocket-tank/pocket-tank.log" 2>&1

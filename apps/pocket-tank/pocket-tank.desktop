@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Pocket Tank
+Comment=A tiny language model keeps a fish tank alive
+Exec=pocket-tank
+Icon=pocket-tank
+Terminal=false
+Categories=Game;Simulation;
