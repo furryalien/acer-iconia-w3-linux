@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Acer Iconia W3-810 (Atom Z2760 "Clover Trail", 32-bit UEFI): bootable Debian 12 i386 USB stick
 # with the ElitePad 900 project's patched kernel 6.12.117 (USB host mode, GPIO INT33B2, I2C INT33B1,
-# SDIO 1.8 V, SCU reset) and a light Xfce desktop with an on-screen keyboard.
+# SDIO 1.8 V, SCU reset) and a light Xfce desktop with an on-screen keyboard (Onboard, which pops up on
+# text fields) and an SSH server (keys only: this laptop's public key, if it has one).
 #
 # Usage:  bash make-w3-linux-usb.sh /dev/sdX        (USB stick, 8 GB or larger; EVERYTHING ON IT IS ERASED)
 # Needs internet and your sudo password. Takes about an hour; the long parts need no input.
@@ -23,6 +24,7 @@ SUITE=bookworm
 MIRROR=http://deb.debian.org/debian
 USERNAME=w3
 USERPASS=w3810
+W3REPO="$(cd "$(dirname "$0")/.." && pwd)"   # this repository (onboard/, ssh/)
 
 mkdir -p "$W" "$DL"
 exec > >(tee -a "$LOG") 2>&1
@@ -155,7 +157,8 @@ apt-get install -y --no-install-recommends \
 	xserver-xorg-core xserver-xorg-video-fbdev xserver-xorg-input-libinput x11-xserver-utils \
 	xfce4 xfce4-terminal xfce4-power-manager thunar lightdm lightdm-gtk-greeter \
 	onboard mousepad firefox-esr fonts-dejavu-core dbus-x11 policykit-1 \
-	network-manager-gnome less nano pciutils usbutils i2c-tools evtest openssh-client
+	network-manager-gnome less nano pciutils usbutils i2c-tools evtest openssh-client \
+	at-spi2-core gir1.2-atspi-2.0 libatk-adaptor gsettings-desktop-schemas openssh-server
 for g in sudo netdev video input plugdev; do getent group \$g >/dev/null || groupadd \$g; done
 useradd -m -s /bin/bash -G sudo,netdev,video,input,plugdev "$USERNAME"
 echo "$USERNAME:$USERPASS" | chpasswd
@@ -170,6 +173,22 @@ mkdir -p /etc/xdg/autostart
 cp /usr/share/applications/onboard.desktop /etc/xdg/autostart/ 2>/dev/null || true
 apt-get clean
 CHROOT
+# Onboard's defaults (hidden, docked, pops up on text fields) and the accessibility bus it needs;
+# the SSH server: keys only (scripts/update-w3-ssh-keyboard.sh does the same on a stick built before)
+sudo install -D -m 644 "$W3REPO/onboard/onboard-defaults.conf" "$R/etc/onboard/onboard-defaults.conf"
+sudo install -m 644 "$W3REPO/onboard/90-w3-accessibility.gschema.override" "$R/usr/share/glib-2.0/schemas/"
+sudo chroot "$R" /bin/sh -c '"$(command -v glib-compile-schemas || ls /usr/lib/*/glib-2.0/glib-compile-schemas | head -1)" /usr/share/glib-2.0/schemas' ||
+	die "the accessibility override does not compile"
+sudo install -D -m 644 "$W3REPO/ssh/w3-sshd.conf" "$R/etc/ssh/sshd_config.d/w3.conf"
+SSHKEY=""; for k in id_ed25519 id_ecdsa id_rsa; do [ -f "$HOME/.ssh/$k.pub" ] && { SSHKEY="$HOME/.ssh/$k.pub"; break; }; done
+if [ -n "$SSHKEY" ]; then
+	sudo install -d -m 700 "$R/home/$USERNAME/.ssh"
+	sudo install -m 600 "$SSHKEY" "$R/home/$USERNAME/.ssh/authorized_keys"
+	sudo chroot "$R" chown -R "$USERNAME:$USERNAME" "/home/$USERNAME/.ssh"
+	echo "SSH: $SSHKEY may log in as $USERNAME"
+else
+	echo "SSH: no public key on this laptop; later: ssh-keygen -t ed25519, then scripts/update-w3-ssh-keyboard.sh"
+fi
 
 # ---------- 6. kernel, modules and boot menu ----------
 step "6/7 installing the patched kernel and boot menu"
@@ -236,7 +255,7 @@ cmp "linux-$KVER/arch/x86/boot/bzImage" "$B/w3/bzImage"
 ls -l "$B/EFI/BOOT" "$B/w3"
 sudo test -d "$R/lib/modules/$KREL" || die "kernel modules missing on the stick"
 sudo test -x "$R/sbin/init" || die "init missing on the stick"
-sudo chroot "$R" dpkg-query -W xfce4 lightdm onboard firmware-atheros
+sudo chroot "$R" dpkg-query -W xfce4 lightdm onboard at-spi2-core openssh-server firmware-atheros
 df -h "$R" "$B"
 cleanup
 trap - EXIT
