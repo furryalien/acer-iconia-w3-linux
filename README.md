@@ -22,7 +22,7 @@ The ElitePad uses an Atheros chip instead.
 | On-screen keyboard | 🧪 set up, not yet tested on the tablet | Onboard, docked at the bottom; pops up when a text field gets the focus (accessibility bus), floating icon to show or hide it |
 | SSH server | ✅ key login works, password refused | OpenSSH, keys only: the build laptop's public key logs in as `w3`; the password is never accepted over the network |
 | Sound | ⚠️ Bluetooth and USB audio only | PipeWire with Bluetooth audio, USB sound adapters; the built-in speakers need the Clover Trail audio DSP, which has no Linux driver ([details](docs/sound-and-performance.md)) |
-| Speed tuning | ✅ | light CPU idle (C1) instead of `idle=poll`, about 13% faster on busy work; zram swap; fewer writes to the stick; less background work |
+| Speed tuning | ✅ | light CPU idle (C1) instead of `idle=poll`, about 13% faster on busy work; zram swap; fewer writes to the stick; less background work; boot menu waits 2 s; UPower off |
 | Install on internal storage | 🧪 prepared, not yet run | shrinks Windows to 30 GiB and installs into the freed space, from a dedicated boot entry ([details](docs/sound-and-performance.md#installing-on-the-internal-storage)) |
 | Battery level | ❌ | battery is read over I2C in a way Linux does not support (`AE_BAD_PARAMETER for GenericSerialBus`); xfce4-power-manager removed because it crashed on it |
 | Suspend | ❌ | the chip cannot resume; sleep is masked |

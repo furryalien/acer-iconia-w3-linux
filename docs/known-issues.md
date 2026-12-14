@@ -2,7 +2,7 @@
 
 | Issue | Details | Possible way forward |
 |---|---|---|
-| No battery level | `\_SB.I2C2.BATC._BIX` reads over I2C through an ACPI GenericSerialBus region; Linux returns `AE_BAD_PARAMETER`. xfce4-power-manager crashed on it (`libupower-glib.so`) and was removed, which also removes brightness keys | an ACPI table override, or a small battery driver that talks to the fuel gauge over I2C directly |
+| No battery level in the desktop | `\_SB.I2C2.BATC._BIX` (battery information) reads over I2C through an ACPI GenericSerialBus region; Linux returns `AE_BAD_PARAMETER`. The charge and status still read from `/sys/class/power_supply/BATC` (`capacity`, `status`: tested 33%, Charging), and Pocket Tank shows them. UPower fails on the battery and is masked: every program that asked it waited 25 s. xfce4-power-manager crashed on it (`libupower-glib.so`) and was removed, which also removes brightness keys | a small panel indicator that reads `/sys`; an ACPI table override, or a battery driver that talks to the fuel gauge over I2C directly |
 | No suspend | Clover Trail cannot resume from s2idle (ElitePad notes agree); sleep targets are masked and the lid is ignored | none known |
 | Software rendering only | PowerVR SGX545 | ElitePad's open SGX545 stack (kernel 7.x, Mesa from [The1TrueJoe/powervr_sgx](https://github.com/The1TrueJoe/powervr_sgx)); this would need a kernel 7.x build |
 | No built-in sound | Realtek RT5640 behind the Cloverview audio DSP (`INT33B3`), which has no Linux driver; Bluetooth and USB audio work | in progress in the ElitePad project |

@@ -153,7 +153,7 @@ export DEBIAN_FRONTEND=noninteractive LC_ALL=C
 echo 'en_US.UTF-8 UTF-8' > /etc/locale.gen; locale-gen; update-locale LANG=en_US.UTF-8
 apt-get update
 apt-get install -y --no-install-recommends \
-	firmware-atheros network-manager wpasupplicant iw rfkill \
+	network-manager wpasupplicant iw rfkill \
 	xserver-xorg-core xserver-xorg-video-fbdev xserver-xorg-input-libinput x11-xserver-utils \
 	xfce4 xfce4-terminal xfce4-power-manager thunar lightdm lightdm-gtk-greeter \
 	onboard mousepad firefox-esr fonts-dejavu-core dbus-x11 policykit-1 \
@@ -166,6 +166,9 @@ mkdir -p /etc/lightdm/lightdm.conf.d
 printf '[Seat:*]\nautologin-user=$USERNAME\nautologin-session=xfce\n' > /etc/lightdm/lightdm.conf.d/50-w3.conf
 # this chip cannot resume from sleep: never suspend, ignore the lid
 systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
+# UPower fails on this battery (restarts, then gives up), and every program that asks it waited 25 s
+# for D-Bus to start it; masked, they get no answer at once. The battery reads from /sys/class/power_supply/BATC.
+systemctl mask upower.service
 mkdir -p /etc/systemd/logind.conf.d
 printf '[Login]\nHandleLidSwitch=ignore\nHandleSuspendKey=ignore\nHandlePowerKey=poweroff\n' > /etc/systemd/logind.conf.d/w3.conf
 # on-screen keyboard at login and in the desktop
@@ -180,6 +183,9 @@ sudo install -m 644 "$W3REPO/onboard/90-w3-accessibility.gschema.override" "$R/u
 sudo chroot "$R" /bin/sh -c '"$(command -v glib-compile-schemas || ls /usr/lib/*/glib-2.0/glib-compile-schemas | head -1)" /usr/share/glib-2.0/schemas' ||
 	die "the accessibility override does not compile"
 sudo install -D -m 644 "$W3REPO/ssh/w3-sshd.conf" "$R/etc/ssh/sshd_config.d/w3.conf"
+# the journal in RAM from the first boot (it filled 180 MB of the stick before the tuning script)
+sudo install -D -m 644 "$W3REPO/tune/journald-w3.conf" "$R/etc/systemd/journald.conf.d/w3.conf"
+sudo rm -rf "$R"/var/log/journal/*
 SSHKEY=""; for k in id_ed25519 id_ecdsa id_rsa; do [ -f "$HOME/.ssh/$k.pub" ] && { SSHKEY="$HOME/.ssh/$k.pub"; break; }; done
 if [ -n "$SSHKEY" ]; then
 	sudo install -d -m 700 "$R/home/$USERNAME/.ssh"
@@ -211,7 +217,7 @@ search --no-floppy --set=root --file /w3/bzImage
 set gfxpayload=keep
 export gfxpayload
 set default=0
-set timeout=10
+set timeout=2
 
 menuentry "W3 Linux (desktop)" {
   set gfxpayload=keep
@@ -255,7 +261,7 @@ cmp "linux-$KVER/arch/x86/boot/bzImage" "$B/w3/bzImage"
 ls -l "$B/EFI/BOOT" "$B/w3"
 sudo test -d "$R/lib/modules/$KREL" || die "kernel modules missing on the stick"
 sudo test -x "$R/sbin/init" || die "init missing on the stick"
-sudo chroot "$R" dpkg-query -W xfce4 lightdm onboard at-spi2-core openssh-server firmware-atheros
+sudo chroot "$R" dpkg-query -W xfce4 lightdm onboard at-spi2-core openssh-server
 df -h "$R" "$B"
 cleanup
 trap - EXIT
