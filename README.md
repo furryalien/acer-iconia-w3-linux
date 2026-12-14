@@ -22,7 +22,7 @@ The ElitePad uses an Atheros chip instead.
 | On-screen keyboard | 🧪 set up, not yet tested on the tablet | Onboard, docked at the bottom; pops up when a text field gets the focus (accessibility bus), floating icon to show or hide it |
 | SSH server | ✅ key login works, password refused | OpenSSH, keys only: the build laptop's public key logs in as `w3`; the password is never accepted over the network |
 | Sound | ⚠️ Bluetooth and USB audio only | PipeWire with Bluetooth audio, USB sound adapters; the built-in speakers need the Clover Trail audio DSP, which has no Linux driver ([details](docs/sound-and-performance.md)) |
-| Speed tuning | ✅ | light CPU idle (C1) instead of `idle=poll`, about 13% faster on busy work; zram swap; fewer writes to the stick; less background work |
+| Speed tuning | ✅ | light CPU idle (C1) instead of `idle=poll`, about 13% faster on busy work; zram swap; fewer writes to the stick; less background work; boot menu waits 2 s; UPower off |
 | Install on internal storage | 🧪 prepared, not yet run | shrinks Windows to 30 GiB and installs into the freed space, from a dedicated boot entry ([details](docs/sound-and-performance.md#installing-on-the-internal-storage)) |
 | Battery level | ❌ | battery is read over I2C in a way Linux does not support (`AE_BAD_PARAMETER for GenericSerialBus`); xfce4-power-manager removed because it crashed on it |
 | Suspend | ❌ | the chip cannot resume; sleep is masked |
@@ -110,7 +110,7 @@ The helper copies the patch file that the Windows INF names. Details: [docs/blue
 
 **[Pocket Tank](https://github.com/furryalien/pocket-tank)** (`main`): its PC simulator, with the 14M-parameter model as the fishes' brain, runs full screen on the tablet.
 `scripts/update-w3-pocket-tank.sh /dev/sdX` clones it at a pinned commit and builds it in a Debian 12 i386 chroot for the Atom (`-march=bonnell`). It then installs it on the stick: Applications > Games > Pocket Tank.
-Pocket Tank's own `make W3TANK=1` build (`-DPT_TABLET`, see its `w3tank/README.md`) uses the home tank's 720-row world, 1152 x 720, which is 16:10 and fills the 1280 x 800 screen. It reuses the Android build's touch menu, with Quit added, and the auto-keeper.
+Pocket Tank's own `make W3TANK=1` build (`-DPT_TABLET`, see its `w3tank/README.md`) uses the home tank's 720-row world. We build it 1280 wide (`W3TANK_W=1280`) so it is drawn pixel for pixel, with a 40-pixel band above and below; the default 1152 x 720 fills the 1280 x 800 screen but has to be stretched, and on the Atom that cut it from 28.6 to 20.5 frames a second. It reuses the Android build's touch menu, with Quit added, and the auto-keeper.
 The battery is read from `/sys` on its own thread (asking UPower froze the fish every few seconds), and any frame of 250 ms or more is logged as `slow frame` in `~/.cache/pocket-tank/pocket-tank.log`. The launcher starts one copy at a time.
 
 ## Credits and sources
