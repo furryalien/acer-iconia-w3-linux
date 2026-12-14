@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Builds Pocket Tank (github.com/furryalien/pocket-tank, branch android-apk) for the W3-810 and puts it
+# Builds Pocket Tank (github.com/furryalien/pocket-tank, main) for the W3-810 and puts it
 # on the stick: the PC simulator full screen, 1152 x 720 world filling the 1280 x 800 screen, touch menu.
-#  1. clones pocket-tank and applies apps/pocket-tank/0001-w3tank-*.patch (the PT_TABLET build)
+#  1. clones pocket-tank and checks out PTREV (its main has the tablet build since #2: make W3TANK=1)
 #  2. builds in a Debian 12 i386 chroot (~/w3build/pt-i386): SDL3 from source (static, X11, PulseAudio,
 #     ALSA) and the sim, both for the Atom Z2760 (-march=bonnell), then runs a few self-tests there
 #  3. installs /opt/pocket-tank (program, model, sound bank), the launcher /usr/local/bin/pocket-tank
@@ -14,7 +14,7 @@ W="$HOME/w3build"
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 A="$REPO/apps/pocket-tank"
 PT="$W/pocket-tank"
-BASE=f318eea                         # android-apk commit the patch is made against
+PTREV=f8eb676                        # pocket-tank main: "Touch builds: Android app (5.0+ and 4.1), W3-810 tablet, auto-keeper (#2)"
 C="$W/pt-i386"                       # i386 build chroot
 MARCH="-march=bonnell -mtune=bonnell -mfpmath=sse"
 LOG="$HOME/Downloads/w3-pocket-tank-log.txt"
@@ -26,25 +26,22 @@ step() { echo; echo "##### $* #####"; }
 
 [ -n "$DEV" ] || die "usage: bash $0 /dev/sdX"
 [ "$(lsblk -dno TRAN "$DEV")" = usb ] || die "$DEV is not a USB disk"
-PATCH="$(ls "$A"/0001-w3tank-*.patch 2>/dev/null | head -1)"
-[ -f "$PATCH" ] && [ -f "$A/pocket-tank" ] && [ -f "$A/pocket-tank.desktop" ] || die "missing files in $A"
+[ -f "$A/pocket-tank" ] && [ -f "$A/pocket-tank.desktop" ] || die "missing files in $A"
 P1="$(lsblk -lnpo NAME,LABEL "$DEV" | awk '$2=="W3BOOT"{print $1}')"
 P2="$(lsblk -lnpo NAME,LABEL "$DEV" | awk '$2=="W3ROOT"{print $1}')"
 [ -b "$P1" ] && [ -b "$P2" ] || die "$DEV does not look like the W3 Linux stick (no W3BOOT/W3ROOT)"
 sudo -v
 
-step "1/5 pocket-tank source with the tablet patch"
+step "1/5 pocket-tank source ($PTREV)"
 mkdir -p "$W"
 if [ ! -d "$PT/.git" ]; then
-	git clone --single-branch -b android-apk https://github.com/furryalien/pocket-tank.git "$PT"
+	git clone -b main https://github.com/furryalien/pocket-tank.git "$PT"
 fi
-git -C "$PT" fetch -q origin android-apk || true
-# always from the base commit: a newer patch replaces an older one (the w3tank branch is this script's own)
+git -C "$PT" fetch -q origin main:refs/remotes/origin/main || true
 git -C "$PT" am --abort >/dev/null 2>&1 || true
-git -C "$PT" checkout -q -f -B w3tank "$BASE"
-git -C "$PT" -c user.name=w3tank -c user.email=w3tank@localhost am -q "$PATCH" || { git -C "$PT" am --abort || true; die "the patch does not apply to $BASE"; }
-echo "applied $(basename "$PATCH") on $BASE"
-git -C "$PT" log --oneline -2
+# detached at PTREV: the clone's own branches are left as they are
+git -C "$PT" checkout -q -f --detach "$PTREV" || die "pocket-tank $PTREV is not in $PT"
+git -C "$PT" log --oneline -1
 [ -f "$PT/model/out/model_q4.bin" ] && [ -f "$PT/model/out/tokenizer.bin" ] || die "the model files are missing from the clone"
 [ -f "$PT/apktank/third_party/SDL3/CMakeLists.txt" ] || sh "$PT/apktank/scripts/fetch_sdl3.sh"
 
@@ -86,7 +83,7 @@ grep -E '^Version' /opt/sdl3/lib/pkgconfig/sdl3.pc
 cd /src/sim
 export PKG_CONFIG_PATH=/opt/sdl3/lib/pkgconfig
 git config --global --add safe.directory /src
-rm -rf build-w3tank fishsim-w3tank   # objects from an earlier patch or flags would be reused as they are
+rm -rf build-w3tank fishsim-w3tank   # objects from an earlier source or flags would be reused as they are
 # make's own status decides (a warning can quote source text with the word "error" in it); the full output is kept
 if ! make W3TANK=1 ARCH="$MARCH" SDL_LIBS="\$(pkg-config --static --libs sdl3)" -j"\$(nproc)" fishsim-w3tank >/tmp/pt-build.log 2>&1; then
 	grep -E ': error:|undefined reference|Error [0-9]' /tmp/pt-build.log | head -20; exit 1
@@ -98,7 +95,7 @@ file fishsim-w3tank 2>/dev/null || true
 echo "-- libraries it needs:"; ldd fishsim-w3tank
 echo "-- self-tests (i386 build):"
 export HOME=/tmp/pt-home; rm -rf \$HOME; mkdir -p \$HOME
-for t in --selftest-llm --selftest-touch --selftest-home --selftest-ten; do
+for t in --selftest-llm --selftest-touch --selftest-home --selftest-ten --selftest-autokeep; do
 	n=\$(./fishsim-w3tank \$t 2>&1 | grep -c '^FAIL' || true); echo "  \$t: \$n failures"; [ "\$n" = 0 ] || exit 1
 done
 CHROOT

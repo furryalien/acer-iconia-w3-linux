@@ -74,7 +74,7 @@ patches/   0100, 0101 (Wi-Fi diagnostics), 0102 (the Wi-Fi fix) for brcmfmac;
            0200 (Cloverview UART driver, drivers/tty/serial/8250), 0201 (hci_bcm options, drivers/bluetooth)
 wifi/      w3-wifi-nvram helper + systemd unit (settings file from Windows, reports, diagnostic runs)
 bluetooth/ w3-bt-setup helper + systemd unit + modprobe config (patch file from Windows, bring-up, report)
-apps/      pocket-tank/: the patch, launcher and menu entry for Pocket Tank full screen (scripts/update-w3-pocket-tank.sh)
+apps/      pocket-tank/: the launcher (one copy at a time) and menu entry for Pocket Tank full screen (scripts/update-w3-pocket-tank.sh)
 tune/      tuning files (zram, sysctl, journal, session), the w3-inspect report and the internal-storage installer
 boot/      grub.cfg.example (the menu on a working stick)
 docs/      wifi-bcm4330.md, bluetooth-bcm4330.md, sound-and-performance.md, hardware.md, boot-history.md, bootloader.md, known-issues.md, evidence/
@@ -97,9 +97,10 @@ The helper copies the patch file that the Windows INF names. Details: [docs/blue
 
 ## Apps
 
-**[Pocket Tank](https://github.com/furryalien/pocket-tank)** (branch `android-apk`): its PC simulator, with the 14M-parameter model as the fishes' brain, runs full screen on the tablet.
-`scripts/update-w3-pocket-tank.sh /dev/sdX` clones it, applies `apps/pocket-tank/0001-w3tank-*.patch` and builds it in a Debian 12 i386 chroot for the Atom (`-march=bonnell`). It then installs it on the stick: Applications > Games > Pocket Tank.
-The patch adds a `make W3TANK=1` build (`-DPT_TABLET`). It uses the home tank's 720-row world, 1152 x 720, which is 16:10 and fills the 1280 x 800 screen, and reuses the Android build's touch menu, with Quit added.
+**[Pocket Tank](https://github.com/furryalien/pocket-tank)** (`main`): its PC simulator, with the 14M-parameter model as the fishes' brain, runs full screen on the tablet.
+`scripts/update-w3-pocket-tank.sh /dev/sdX` clones it at a pinned commit and builds it in a Debian 12 i386 chroot for the Atom (`-march=bonnell`). It then installs it on the stick: Applications > Games > Pocket Tank.
+Pocket Tank's own `make W3TANK=1` build (`-DPT_TABLET`, see its `w3tank/README.md`) uses the home tank's 720-row world, 1152 x 720, which is 16:10 and fills the 1280 x 800 screen. It reuses the Android build's touch menu, with Quit added, and the auto-keeper.
+The battery is read from `/sys` on its own thread (asking UPower froze the fish every few seconds), and any frame of 250 ms or more is logged as `slow frame` in `~/.cache/pocket-tank/pocket-tank.log`. The launcher starts one copy at a time.
 
 ## Credits and sources
 
