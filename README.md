@@ -110,7 +110,7 @@ The helper copies the patch file that the Windows INF names. Details: [docs/blue
 
 **[Pocket Tank](https://github.com/furryalien/pocket-tank)** (`main`): its PC simulator, with the 14M-parameter model as the fishes' brain, runs full screen on the tablet.
 `scripts/update-w3-pocket-tank.sh /dev/sdX` clones it at a pinned commit and builds it in a Debian 12 i386 chroot for the Atom (`-march=bonnell`). It then installs it on the stick: Applications > Games > Pocket Tank.
-Pocket Tank's own `make W3TANK=1` build (`-DPT_TABLET`, see its `w3tank/README.md`) uses the home tank's 720-row world, 1152 x 720, which is 16:10 and fills the 1280 x 800 screen. It reuses the Android build's touch menu, with Quit added, and the auto-keeper.
+Pocket Tank's own `make W3TANK=1` build (`-DPT_TABLET`, see its `w3tank/README.md`) uses the home tank's 720-row world. We build it 1280 wide (`W3TANK_W=1280`) so it is drawn pixel for pixel, with a 40-pixel band above and below; the default 1152 x 720 fills the 1280 x 800 screen but has to be stretched, and on the Atom that cut it from 28.6 to 20.5 frames a second. It reuses the Android build's touch menu, with Quit added, and the auto-keeper.
 The battery is read from `/sys` on its own thread (asking UPower froze the fish every few seconds), and any frame of 250 ms or more is logged as `slow frame` in `~/.cache/pocket-tank/pocket-tank.log`. The launcher starts one copy at a time.
 
 ## Credits and sources
