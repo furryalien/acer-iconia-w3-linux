@@ -5,5 +5,12 @@
 export SDL_VIDEO_DRIVER="${SDL_VIDEO_DRIVER:-x11}"
 export SDL_RENDER_DRIVER="${SDL_RENDER_DRIVER:-software}"
 mkdir -p "$HOME/.cache/pocket-tank"
+# One tank at a time: a second start (a double tap on the menu entry) would halve the Atom's speed for both,
+# save over the same tank and empty the running one's log. The lock is held on fd 9, which the game keeps.
+exec 9>"$HOME/.cache/pocket-tank/running.lock"
+if ! flock -n 9; then
+	echo "pocket-tank: already running" >&2
+	exit 0
+fi
 cd /opt/pocket-tank/sim || exit 1
 exec ./pocket-tank --fullscreen "$@" >"$HOME/.cache/pocket-tank/pocket-tank.log" 2>&1

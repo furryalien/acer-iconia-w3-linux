@@ -18,7 +18,9 @@ The ElitePad uses an Atheros chip instead.
 | Internal eMMC (64 GB) | ✅ visible | read-only use so far (Windows partitions are read for the Wi-Fi settings file) |
 | **Wi-Fi (Broadcom BCM4330, SDIO 02d0:4330)** | ✅ scans and connects (WPA2) | **this repo's patch 0102**; Debian firmware 5.90.195.114 + the tablet's own Wi-Fi settings file copied from the Windows driver ([details](docs/wifi-bcm4330.md)). Wi-Fi Direct (p2p) is not available |
 | **Bluetooth (BCM4330, ACPI `BCM2E12` on UART `INT33BC`)** | ✅ pairs and works (tested with a mouse) | **this repo's patches 0200** (new Cloverview UART driver) **and 0201** (hci_bcm GPIO options); patch file taken from the Windows driver as its INF names it ([details](docs/bluetooth-bcm4330.md)). Bluetooth audio is set up (PipeWire) but not yet tested |
-| Desktop | ✅ | Xfce on X11 (software rendering, compositor off), Onboard on-screen keyboard |
+| Desktop | ✅ | Xfce on X11 (software rendering, compositor off) |
+| On-screen keyboard | 🧪 set up, not yet tested on the tablet | Onboard, docked at the bottom; pops up when a text field gets the focus (accessibility bus), floating icon to show or hide it |
+| SSH server | ✅ key login works, password refused | OpenSSH, keys only: the build laptop's public key logs in as `w3`; the password is never accepted over the network |
 | Sound | ⚠️ Bluetooth and USB audio only | PipeWire with Bluetooth audio, USB sound adapters; the built-in speakers need the Clover Trail audio DSP, which has no Linux driver ([details](docs/sound-and-performance.md)) |
 | Speed tuning | ✅ | light CPU idle (C1) instead of `idle=poll`, about 13% faster on busy work; zram swap; fewer writes to the stick; less background work |
 | Install on internal storage | 🧪 prepared, not yet run | shrinks Windows to 30 GiB and installs into the freed space, from a dedicated boot entry ([details](docs/sound-and-performance.md#installing-on-the-internal-storage)) |
@@ -57,6 +59,13 @@ You need a Linux PC with internet (tested on Ubuntu 24.04 x86-64), an 8 GB+ USB 
    bash scripts/update-w3-internal.sh /dev/sdX
    ```
    The second script also adds the **"INSTALL Linux to internal storage"** boot entry, which shrinks Windows (read [the details](docs/sound-and-performance.md#installing-on-the-internal-storage) first).
+
+   **On-screen keyboard and SSH** (a stick built before these were in the main build): Onboard's missing pieces, so it pops up
+   on text fields, and an SSH server that takes this laptop's public key (`~/.ssh/id_ed25519.pub` or similar; make one with `ssh-keygen -t ed25519`):
+   ```
+   bash scripts/update-w3-ssh-keyboard.sh /dev/sdX
+   ```
+   Then `ssh w3@<the tablet's address>` (`hostname -I` on the tablet shows it).
 7. **On the tablet**: F2 at the Acer logo → *Security*: set a supervisor password → *Boot*: Secure Boot **disabled**. Then boot the stick with F12.
    - On the **first** normal boot, the helper copies the Wi-Fi settings file from Windows and reboots once.
    - Optionally boot **"W3 Linux, Wi-Fi DIAGNOSTIC"** once. It tries the fix, saves a full report plus ACPI tables to the stick, and stores the working driver options.
@@ -69,12 +78,14 @@ The scripts are re-runnable. Each one checks its own work: checksums, patch mark
 
 ```
 scripts/   get-bootia32.sh, make-w3-linux-usb.sh, update-w3-wifi.sh, update-w3-wifi-debug.sh, update-w3-bluetooth.sh,
-           update-w3-sound-perf.sh, update-w3-internal.sh
+           update-w3-sound-perf.sh, update-w3-internal.sh, update-w3-pocket-tank.sh, update-w3-ssh-keyboard.sh
 patches/   0100, 0101 (Wi-Fi diagnostics), 0102 (the Wi-Fi fix) for brcmfmac;
            0200 (Cloverview UART driver, drivers/tty/serial/8250), 0201 (hci_bcm options, drivers/bluetooth)
 wifi/      w3-wifi-nvram helper + systemd unit (settings file from Windows, reports, diagnostic runs)
 bluetooth/ w3-bt-setup helper + systemd unit + modprobe config (patch file from Windows, bring-up, report)
-apps/      pocket-tank/: the patch, launcher and menu entry for Pocket Tank full screen (scripts/update-w3-pocket-tank.sh)
+apps/      pocket-tank/: the launcher (one copy at a time) and menu entry for Pocket Tank full screen (scripts/update-w3-pocket-tank.sh)
+onboard/   Onboard's defaults (docked, pops up on text fields) and the accessibility-bus setting it needs
+ssh/       the SSH server's settings (keys only)
 tune/      tuning files (zram, sysctl, journal, session), the w3-inspect report and the internal-storage installer
 boot/      grub.cfg.example (the menu on a working stick)
 docs/      wifi-bcm4330.md, bluetooth-bcm4330.md, sound-and-performance.md, hardware.md, boot-history.md, bootloader.md, known-issues.md, evidence/
@@ -97,9 +108,10 @@ The helper copies the patch file that the Windows INF names. Details: [docs/blue
 
 ## Apps
 
-**[Pocket Tank](https://github.com/furryalien/pocket-tank)** (branch `android-apk`): its PC simulator, with the 14M-parameter model as the fishes' brain, runs full screen on the tablet.
-`scripts/update-w3-pocket-tank.sh /dev/sdX` clones it, applies `apps/pocket-tank/0001-w3tank-*.patch` and builds it in a Debian 12 i386 chroot for the Atom (`-march=bonnell`). It then installs it on the stick: Applications > Games > Pocket Tank.
-The patch adds a `make W3TANK=1` build (`-DPT_TABLET`). It uses the home tank's 720-row world, 1152 x 720, which is 16:10 and fills the 1280 x 800 screen, and reuses the Android build's touch menu, with Quit added.
+**[Pocket Tank](https://github.com/furryalien/pocket-tank)** (`main`): its PC simulator, with the 14M-parameter model as the fishes' brain, runs full screen on the tablet.
+`scripts/update-w3-pocket-tank.sh /dev/sdX` clones it at a pinned commit and builds it in a Debian 12 i386 chroot for the Atom (`-march=bonnell`). It then installs it on the stick: Applications > Games > Pocket Tank.
+Pocket Tank's own `make W3TANK=1` build (`-DPT_TABLET`, see its `w3tank/README.md`) uses the home tank's 720-row world, 1152 x 720, which is 16:10 and fills the 1280 x 800 screen. It reuses the Android build's touch menu, with Quit added, and the auto-keeper.
+The battery is read from `/sys` on its own thread (asking UPower froze the fish every few seconds), and any frame of 250 ms or more is logged as `slow frame` in `~/.cache/pocket-tank/pocket-tank.log`. The launcher starts one copy at a time.
 
 ## Credits and sources
 

@@ -1,0 +1,6 @@
+# The W3-810: the accessibility bus on, which Onboard's auto-show needs (it would otherwise ask)
+[org.gnome.desktop.interface]
+toolkit-accessibility=true
+
+[org.gnome.desktop.a11y.applications]
+screen-keyboard-enabled=true
