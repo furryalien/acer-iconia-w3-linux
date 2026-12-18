@@ -1,0 +1,14 @@
+#!/bin/sh
+# Before lightdm starts X: the GPU setup (modesetting + glamor on simpledrm) when this kernel has a DRM
+# screen, else nothing, so X falls back to fbdev on the 6.12 kernel kept in the boot menu.
+L=/etc/X11/xorg.conf.d/20-w3-gpu.conf
+if [ -e /dev/dri/card0 ]; then
+	mkdir -p /etc/X11/xorg.conf.d
+	ln -sfn /usr/local/share/w3/20-w3-gpu.conf "$L"
+	# the render node, for glamor, before X looks for it (udev loads it too, but may not have yet)
+	modprobe powervr_sgx 2>/dev/null || true
+	for i in 1 2 3 4 5 6 7 8 9 10; do [ -e /dev/dri/renderD128 ] && break; sleep 0.3; done
+else
+	rm -f "$L"
+fi
+exit 0

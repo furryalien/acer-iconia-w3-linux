@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds Pocket Tank (github.com/furryalien/pocket-tank, main) for the W3-810 and puts it
-# on the stick: the PC simulator full screen, 1152 x 720 world filling the 1280 x 800 screen, touch menu.
+# on the stick: the PC simulator full screen, a 1280 x 720 world drawn 1:1 on the 1280 x 800 screen, touch menu.
 #  1. clones pocket-tank and checks out PTREV (its main has the tablet build since #2: make W3TANK=1)
 #  2. builds in a Debian 12 i386 chroot (~/w3build/pt-i386): SDL3 from source (static, X11, PulseAudio,
 #     ALSA) and the sim, both for the Atom Z2760 (-march=bonnell), then runs a few self-tests there
@@ -17,6 +17,9 @@ PT="$W/pocket-tank"
 PTREV=f8eb676                        # pocket-tank main: "Touch builds: Android app (5.0+ and 4.1), W3-810 tablet, auto-keeper (#2)"
 C="$W/pt-i386"                       # i386 build chroot
 MARCH="-march=bonnell -mtune=bonnell -mfpmath=sse"
+# the world 1280 wide, drawn pixel for pixel (40 px bands above and below). The default 1152 x 720 fills the
+# screen but is stretched 1.11x every frame, and on this Atom that took 15 ms a frame: 20.5 fps scaled, 28.6 at 1280.
+PTWIDTH=1280
 LOG="$HOME/Downloads/w3-pocket-tank-log.txt"
 mkdir -p "$(dirname "$LOG")"
 exec > >(tee -a "$LOG") 2>&1
@@ -85,12 +88,14 @@ export PKG_CONFIG_PATH=/opt/sdl3/lib/pkgconfig
 git config --global --add safe.directory /src
 rm -rf build-w3tank fishsim-w3tank   # objects from an earlier source or flags would be reused as they are
 # make's own status decides (a warning can quote source text with the word "error" in it); the full output is kept
-if ! make W3TANK=1 ARCH="$MARCH" SDL_LIBS="\$(pkg-config --static --libs sdl3)" -j"\$(nproc)" fishsim-w3tank >/tmp/pt-build.log 2>&1; then
+if ! make W3TANK=1 W3TANK_W=$PTWIDTH ARCH="$MARCH" SDL_LIBS="\$(pkg-config --static --libs sdl3)" -j"\$(nproc)" fishsim-w3tank >/tmp/pt-build.log 2>&1; then
 	grep -E ': error:|undefined reference|Error [0-9]' /tmp/pt-build.log | head -20; exit 1
 fi
 echo "built: \$(grep -c ': warning:' /tmp/pt-build.log) warnings (none of them errors)"
 test -x fishsim-w3tank
-printf 'pf:\n\t@echo \$(CFLAGS)\n' | make -s -f Makefile -f - W3TANK=1 pf | grep -q -- -malign-double || { echo "the build is missing -malign-double (32-bit save layout)"; exit 1; }
+PF="\$(printf 'pf:\n\t@echo \$(CFLAGS)\n' | make -s -f Makefile -f - W3TANK=1 W3TANK_W=$PTWIDTH pf)"
+echo "\$PF" | grep -q -- -malign-double || { echo "the build is missing -malign-double (32-bit save layout)"; exit 1; }
+echo "\$PF" | grep -q -- -DTANK_W=$PTWIDTH || { echo "the build is not $PTWIDTH wide"; exit 1; }
 file fishsim-w3tank 2>/dev/null || true
 echo "-- libraries it needs:"; ldd fishsim-w3tank
 echo "-- self-tests (i386 build):"

@@ -16,7 +16,7 @@ Values below were read on the tablet with kernel 6.12.117 plus the ElitePad patc
 | Wi-Fi | ACPI `INT33BB` UID 2 (mmc2), **Broadcom BCM4330** SDIO `02d0:4330` | `brcmfmac` + patch 0102, see [wifi-bcm4330.md](wifi-bcm4330.md) |
 | UART | ACPI `INT33BC` ×3 (`\_SB.URT0`-`URT2`), Penwell-type HSU at `0xFFA28080`/`…100`/`…180` | `8250_clv` (this repo's patch 0200): ttyS4-ttyS6, PIO |
 | Bluetooth | ACPI `BCM2E12` (`\_SB.URT0.BTH1`), BCM4330B1, AzureWave module (factory address prefix `D0:E7:82`) | `hci_uart` (hci_bcm) with patch 0201 options `w3_gpios=1 w3_no_irq=1`, see [bluetooth-bcm4330.md](bluetooth-bcm4330.md) |
-| GPU | PowerVR SGX545 (`8086:08cf`) | EFI framebuffer only (software rendering) |
+| GPU | PowerVR SGX545 (`8086:08cf`), 533 MHz, core revision 1.0.14 | kernel 7.3.4: open `powervr_sgx` driver, render only, with the screen on `simpledrm` ([gpu-sgx545.md](gpu-sgx545.md)); kernel 6.12: EFI framebuffer only (software rendering) |
 | TPM | `MSFT0101` | firmware bug message at boot, harmless |
 
 ## Stock-kernel symptoms, from the Debian 12 installer kernel 6.1 (unpatched)
