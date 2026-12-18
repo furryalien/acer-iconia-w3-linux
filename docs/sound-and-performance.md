@@ -49,10 +49,10 @@ Measured on the tablet (kernel 6.12.117, root file system on the USB stick):
   - no automatic apt runs;
   - no waiting for the network at boot;
   - blueman's helper starts on demand instead of at boot (it took 5.6 s);
-  - the window compositor is off, because with software rendering it costs CPU on every redraw.
+  - the window compositor is off, because with software rendering it costs CPU on every redraw. It has not been tried on the GPU yet.
 - **Inspection report** `w3-inspect`, run on request with `systemctl start w3-inspect`. It covers storage layout, CPU frequency and idle, memory, disk speeds, boot time and sound.
 
-GPU acceleration would need the ElitePad project's kernel 7.x and Mesa stack, which has not been ported here. See [known-issues.md](known-issues.md).
+GPU acceleration is a separate update: kernel 7.3.4 with the open PowerVR driver, on Debian 13. See [gpu-sgx545.md](gpu-sgx545.md).
 
 ## Installing on the internal storage
 
