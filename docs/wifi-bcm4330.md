@@ -107,6 +107,46 @@ Harmless messages that remain:
 The Windows driver's setup file (`bcmdhd63.inf`) sets only Wi-Fi options, such as power saving and roaming, and no SDIO bus settings.
 So Windows avoids the hang inside its own SD bus driver, not through a driver setting that Linux could copy.
 
+## Slow Wi-Fi while a Bluetooth LE device is away (2026-12-23)
+
+**Symptom:** very slow downloads and lag, with a strong signal (-33 dBm) and a 65 Mbit/s link rate. Sending worked at about 4 Mbit/s; receiving managed 0.1 Mbit/s or stalled.
+
+**Cause:** Wi-Fi and Bluetooth share the BCM4330's radio. A Bluetooth LE mouse was paired but not connected. For such a device the kernel scans 30 ms out of every 60 ms (`DISCOV_LE_SCAN_WIN_FAST`/`INT_FAST`) for as long as it is away, and Wi-Fi reception collapses above about 0.5 Mbit/s.
+
+**Fix:** a longer scan interval in `/etc/bluetooth/main.conf` (units of 0.625 ms):
+
+```
+[LE]
+ScanIntervalAutoConnect=1024
+ScanWindowAutoConnect=48
+```
+
+`scripts/update-w3-bluetooth.sh` sets this as part of the normal setup, and `scripts/update-w3-gpu.sh` adds it to sticks whose Bluetooth was set up earlier.
+Both use `wifi/w3-wifi-tune.sh`, which holds the values, and install it on the stick as `w3-wifi-tune`.
+The Debian 13 upgrade keeps the changed file, and the internal-storage installer copies it with the rest of the system.
+
+On a tablet that is already set up, copy the script over and run it once; `undo` reverts it:
+
+```
+scp wifi/w3-wifi-tune.sh w3@<the tablet's address>:
+ssh -t w3@<the tablet's address> 'sudo bash w3-wifi-tune.sh install'
+```
+
+Measured from a PC to the tablet, one run of about 7 s per setting, mouse away:
+
+| Scan | Wi-Fi power saving | UDP received at 2 Mbit/s | UDP received at 10 Mbit/s | TCP |
+|---|---|---|---|---|
+| 30 of 60 ms (kernel default) | on | 10% | 2% | failed |
+| **30 of 640 ms** | on | 100% | 90% | 20.6 Mbit/s |
+| 30 of 1280 ms | on | 100% | 82% | 27.5 Mbit/s |
+| 30 of 1280 ms | off | 100% | 92% | 21.3 Mbit/s |
+| 30 of 640 ms | off | 100% | 76% | 24.4 Mbit/s |
+| Bluetooth off | off | 100% | 91% | 21.6 Mbit/s |
+
+The rows below the first differ by no more than the runs vary, so 640 ms was chosen because the mouse is found sooner, and power saving stays on.
+With the 640 ms setting installed, two later runs gave 14.5 and 25.0 Mbit/s.
+Not measured: Wi-Fi speed while a Bluetooth device is connected, or during a device search.
+
 ## Running the diagnostics yourself
 
 Boot **"W3 Linux, Wi-Fi DIAGNOSTIC"** from the stick's menu. This entry sets `modprobe.blacklist=brcmfmac log_buf_len=16M w3wifidiag`, and the helper `wifi/w3-wifi-nvram` then:

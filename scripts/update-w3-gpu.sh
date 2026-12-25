@@ -41,7 +41,7 @@ P1="$(lsblk -lnpo NAME,LABEL "$DEV" | awk '$2=="W3BOOT"{print $1}')"
 P2="$(lsblk -lnpo NAME,LABEL "$DEV" | awk '$2=="W3ROOT"{print $1}')"
 [ -b "$P1" ] && [ -b "$P2" ] || die "$DEV does not look like the W3 Linux stick (no W3BOOT/W3ROOT)"
 for f in kernel/config-$KREL patches/7.3/0200-w3-serial-8250-cloverview-hsu.patch gpu/20-w3-gpu.conf gpu/w3-xorg-pick \
-         gpu/lightdm-w3-gpu.conf; do
+         gpu/lightdm-w3-gpu.conf wifi/w3-wifi-tune.sh; do
 	[ -f "$REPO/$f" ] || die "missing $REPO/$f"
 done
 sudo -v
@@ -142,6 +142,11 @@ dpkg --audit
 echo "Debian $(cat /etc/debian_version)"
 CHROOT
 grep -q '^13' "$R/etc/debian_version" || die "the stick is not on Debian 13"
+# for sticks whose Bluetooth was added before update-w3-bluetooth.sh did this (docs/wifi-bcm4330.md)
+if [ -f "$R/etc/bluetooth/main.conf" ]; then
+	sudo install -m 755 "$REPO/wifi/w3-wifi-tune.sh" "$R/usr/local/sbin/w3-wifi-tune"
+	sudo bash "$REPO/wifi/w3-wifi-tune.sh" config "$R" || die "Bluetooth scan interval not set"
+fi
 
 # ---------- 4. kernel on the stick ----------
 step "4/6 installing kernel $KREL (6.12 stays in the boot menu)"
