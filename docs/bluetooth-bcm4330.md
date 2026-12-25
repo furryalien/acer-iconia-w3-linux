@@ -89,6 +89,7 @@ If a chip only reported Broadcom's default `43:30:B1:00:00:00`, the kernel would
 - enables `SERIAL_DEV_BUS` and `SERIAL_DEV_CTRL_TTYPORT` (built in), plus `SERIAL_8250_CLV`, `BT`, `BT_HCIUART` (with `SERDEV` and `BCM`), RFCOMM, BNEP, HIDP and `UHID` as modules;
 - raises `SERIAL_8250_RUNTIME_UARTS` to 8, so the three new ports get free slots;
 - installs `bluez`, `blueman` and `rfkill`;
+- makes the background scan for paired Bluetooth LE devices gentler, so it does not stall Wi-Fi ([why](wifi-bcm4330.md#slow-wi-fi-while-a-bluetooth-le-device-is-away-2026-12-23));
 - verifies the result on the stick.
 
 ## Limits

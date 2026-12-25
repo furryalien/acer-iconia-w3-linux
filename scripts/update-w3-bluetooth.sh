@@ -5,6 +5,7 @@
 #  - rootfs: bluez + blueman, and a boot-time helper that copies the Bluetooth patch file (.hcd) from
 #            the Windows driver on the internal storage (read-only), brings the controller up trying a
 #            short ladder of settings, and writes a report to the stick (w3bt.txt)
+#  - rootfs: a gentler background scan for paired devices, so Bluetooth does not stall Wi-Fi (w3-wifi-tune)
 #
 # Usage: plug the stick into this laptop, then:  bash scripts/update-w3-bluetooth.sh /dev/sdX
 # Log: ~/Downloads/w3-bt-update-log.txt
@@ -26,6 +27,7 @@ step() { echo; echo "##### $* #####"; }
 [ "$(lsblk -dno TRAN "$DEV")" = usb ] || die "$DEV is not a USB disk"
 [ -f "$KSRC/.config" ] || die "kernel build not found in $KSRC"
 for f in w3-bt-setup w3-bt-setup.service w3-bt.conf; do [ -f "$S/$f" ] || die "missing $S/$f"; done
+[ -f "$REPO/wifi/w3-wifi-tune.sh" ] || die "missing $REPO/wifi/w3-wifi-tune.sh"
 P1="$(lsblk -lnpo NAME,LABEL "$DEV" | awk '$2=="W3BOOT"{print $1}')"
 P2="$(lsblk -lnpo NAME,LABEL "$DEV" | awk '$2=="W3ROOT"{print $1}')"
 [ -b "$P1" ] && [ -b "$P2" ] || die "$DEV does not look like the W3 Linux stick (no W3BOOT/W3ROOT)"
@@ -101,6 +103,10 @@ apt-get clean
 depmod -a "$KREL"
 systemctl enable w3-bt-setup.service bluetooth.service
 CHROOT
+# Listen less often for paired Bluetooth LE devices that are away: the radio is shared, and Wi-Fi reception
+# collapses otherwise (docs/wifi-bcm4330.md)
+sudo install -m 755 "$REPO/wifi/w3-wifi-tune.sh" "$R/usr/local/sbin/w3-wifi-tune"
+sudo bash "$REPO/wifi/w3-wifi-tune.sh" config "$R" || die "Bluetooth scan interval not set"
 
 step "5/5 verifying"
 sync
@@ -113,6 +119,7 @@ done
 sudo grep -qa 'w3_no_irq' "$MD/drivers/bluetooth/hci_uart.ko" || die "hci_uart on the stick lacks the W3 options"
 sudo grep -qa 'INT33BC' "$MD/drivers/tty/serial/8250/8250_clv.ko" || die "8250_clv on the stick lacks the INT33BC match"
 sudo chroot "$R" dpkg-query -W bluez blueman
+sudo grep -qE '^ScanIntervalAutoConnect=[0-9]+$' "$R/etc/bluetooth/main.conf" || die "Bluetooth scan interval not set"
 sudo test -L "$R/etc/systemd/system/multi-user.target.wants/w3-bt-setup.service" || die "Bluetooth helper not enabled"
 grep -q 'w3wifi' "$B/EFI/BOOT/grub.cfg" && echo "boot menu unchanged (the normal desktop entry is fine)"
 cleanup; trap - EXIT

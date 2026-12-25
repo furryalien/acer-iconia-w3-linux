@@ -49,7 +49,8 @@ You need a Linux PC with internet (tested on Ubuntu 24.04 x86-64), an 8 GB+ USB 
    ```
    bash scripts/update-w3-wifi-debug.sh /dev/sdX
    ```
-5. **Add Bluetooth**: the UART driver and hci_bcm options (patches 0200/0201), bluez + blueman, and the Bluetooth helper:
+5. **Add Bluetooth**: the UART driver and hci_bcm options (patches 0200/0201), bluez + blueman, the Bluetooth helper,
+   and the scan setting that keeps Bluetooth from stalling Wi-Fi ([details](docs/wifi-bcm4330.md#slow-wi-fi-while-a-bluetooth-le-device-is-away-2026-12-23)):
    ```
    bash scripts/update-w3-bluetooth.sh /dev/sdX
    ```
@@ -91,7 +92,8 @@ patches/   0100, 0101 (Wi-Fi diagnostics), 0102 (the Wi-Fi fix) for brcmfmac;
            7.3/: 0200 for kernel 7.3
 kernel/    config-7.3.4-w3 (the kernel with the GPU driver)
 gpu/       the X config for the GPU and the boot-time switch between it and fbdev (kernel 6.12)
-wifi/      w3-wifi-nvram helper + systemd unit (settings file from Windows, reports, diagnostic runs)
+wifi/      w3-wifi-nvram helper + systemd unit (settings file from Windows, reports, diagnostic runs);
+           w3-wifi-tune.sh (keeps Bluetooth from stalling Wi-Fi; used by the setup scripts, and on a running tablet)
 bluetooth/ w3-bt-setup helper + systemd unit + modprobe config (patch file from Windows, bring-up, report)
 apps/      pocket-tank/: the launcher (one copy at a time) and menu entry for Pocket Tank full screen (scripts/update-w3-pocket-tank.sh)
 onboard/   Onboard's defaults (docked, pops up on text fields) and the accessibility-bus setting it needs
